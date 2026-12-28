@@ -1,65 +1,62 @@
-use crate::parser::Parser;
-///a Parsing of expressions.
-///a This module contains the code for parsing __expressions__.
+//! Parsing of expressions.
 use crate::parser::marker::CompletedMarker;
+use crate::parser::{Context, Expected, Parser};
 use lexer::TokenKind;
 use syntax::SyntaxConstruct;
 
-enum BinaryOp {
-    Assign,
-    Add,
-    Sub,
-    Mul,
-    Div,
-    ElmtMul,
-    ElmtDiv,
-    LeftDiv,
-    ElmtLeftDiv,
-    Pow,
-    ElmtPow,
-    Eq,
-    Neq,
-    Lt,
-    Gt,
-    Le,
-    Ge,
-    And,
-    Or,
-    Colon,
-}
+/// Binding power on the right of the operators of each level, from the loosest to the tightest.
+/// On the left it's one less, so that they associate to the left.
+/// See <https://docs.octave.org/v8.4.0/Operator-Precedence.html>.
+const ASSIGN: u8 = 2;
+const OR: u8 = 4;
+const AND: u8 = 6;
+const ELMT_OR: u8 = 8;
+const ELMT_AND: u8 = 10;
+const COMPARISON: u8 = 12;
+const RANGE: u8 = 14;
+const ADDITIVE: u8 = 16;
+const MULTIPLICATIVE: u8 = 18;
+const PREFIX: u8 = 20;
+const POWER: u8 = 22;
 
-impl BinaryOp {
-    fn binding_power(&self) -> (u8, u8) {
-        match self {
-            Self::Assign => (1, 0),
-            Self::Or => (1, 2),
-            Self::And => (3, 4),
-            Self::Eq | Self::Neq | Self::Lt | Self::Gt | Self::Le | Self::Ge => (5, 6),
-            Self::Colon => (7, 8),
-            Self::Add | Self::Sub => (9, 10),
-            Self::Mul
-            | Self::Div
-            | Self::ElmtMul
-            | Self::ElmtDiv
-            | Self::LeftDiv
-            | Self::ElmtLeftDiv => (11, 12),
-            Self::Pow | Self::ElmtPow => (13, 12),
-        }
-    }
-}
-
-enum UnaryOp {
-    Neg,
-    Pos,
-    Not,
-}
-
-impl UnaryOp {
-    fn binding_power(&self) -> ((), u8) {
-        match self {
-            Self::Neg | Self::Pos | Self::Not => ((), 15),
-        }
-    }
+/// Returns the binding powers of a binary operator to its left and right.
+fn binding_power(operator: TokenKind) -> Option<(u8, u8)> {
+    let level = match operator {
+        // Assignment associates to the right
+        TokenKind::Equals
+        | TokenKind::PlusEquals
+        | TokenKind::MinusEquals
+        | TokenKind::AsteriskEquals
+        | TokenKind::SlashEquals
+        | TokenKind::ElmtMultEquals
+        | TokenKind::ElmtDivEquals
+        | TokenKind::ElmtPowEquals
+        | TokenKind::PowEquals
+        | TokenKind::OrEquals
+        | TokenKind::AndEquals => return Some((ASSIGN, ASSIGN - 1)),
+        TokenKind::Or => OR,
+        TokenKind::And => AND,
+        TokenKind::ElmtOr => ELMT_OR,
+        TokenKind::ElmtAnd => ELMT_AND,
+        TokenKind::EqualsEquals
+        | TokenKind::NotEquals
+        | TokenKind::TildeEquals
+        | TokenKind::LessThan
+        | TokenKind::GreaterThan
+        | TokenKind::LessThanEquals
+        | TokenKind::GreaterThanEquals => COMPARISON,
+        TokenKind::Colon => RANGE,
+        TokenKind::Plus | TokenKind::Minus => ADDITIVE,
+        TokenKind::Asterisk
+        | TokenKind::Slash
+        | TokenKind::ElmtMult
+        | TokenKind::ElmtDiv
+        | TokenKind::LeftDiv
+        | TokenKind::ElmtLeftDiv => MULTIPLICATIVE,
+        TokenKind::Caret | TokenKind::ElmtPow => POWER,
+        _ => return None,
+    };
+    Some((level - 1, level))
 }
 
 #[inline]
@@ -67,244 +64,279 @@ pub(super) fn expr(p: &mut Parser) -> Option<CompletedMarker> {
     expr_binding_power(p, 0)
 }
 
-fn literal(p: &mut Parser) -> CompletedMarker {
-    assert!(p.at(TokenKind::Number));
+/// Parses what a `for` loop iterates over: `i = 1:10`, optionally in parentheses. In a `parfor`
+/// they can also have the maximum number of workers.
+pub(super) fn for_header(p: &mut Parser) {
+    if p.peek() != Some(TokenKind::LParen) {
+        expr(p);
+        return;
+    }
 
     let m = p.start();
     p.bump();
-    m.complete(p, SyntaxConstruct::Literal.into())
+    p.with_context(Context::Index, |p| {
+        expr(p);
+        if p.at(TokenKind::Comma) {
+            p.bump();
+            expr(p);
+        }
+        p.expect(TokenKind::RParen);
+    });
+    m.complete(p, SyntaxConstruct::ParenExpr.into());
 }
 
+/// Parses a node made of a single token.
+fn leaf(p: &mut Parser, construct: SyntaxConstruct) -> CompletedMarker {
+    let m = p.start();
+    p.bump();
+    m.complete(p, construct.into())
+}
+
+/// Parses an identifier, along with its arguments if it's a command.
 fn variable_ref(p: &mut Parser) -> CompletedMarker {
-    assert!(p.at(TokenKind::Identifier));
-
     let m = p.start();
     p.bump();
-    m.complete(p, SyntaxConstruct::VariableRef.into())
+    if p.peek() != Some(TokenKind::CommandArg) {
+        return m.complete(p, SyntaxConstruct::VariableRef.into());
+    }
+    while p.peek() == Some(TokenKind::CommandArg) {
+        p.bump();
+    }
+    m.complete(p, SyntaxConstruct::CommandExpr.into())
 }
 
-fn prefix_expr(p: &mut Parser) -> CompletedMarker {
+fn prefix_expr(p: &mut Parser, minimum_binding_power: u8) -> CompletedMarker {
     let m = p.start();
-
-    let op = if p.at(TokenKind::Minus) {
-        UnaryOp::Neg
-    } else if p.at(TokenKind::Plus) {
-        UnaryOp::Pos
-    } else if p.at(TokenKind::Not) || p.at(TokenKind::Tilde) {
-        UnaryOp::Not
-    } else {
-        unreachable!()
-    };
-    let ((), right_binding_power) = op.binding_power();
-
-    // Eat the operator's token.
     p.bump();
-
-    expr_binding_power(p, right_binding_power);
-
+    // An exponent can have a sign: `2^-1^2` is `(2^-1)^2`
+    expr_binding_power(p, PREFIX.max(minimum_binding_power));
     m.complete(p, SyntaxConstruct::PrefixExpr.into())
 }
 
 fn paren_expr(p: &mut Parser) -> CompletedMarker {
-    assert!(p.at(TokenKind::LParen));
-
     let m = p.start();
-
     p.bump();
-    expr_binding_power(p, 0);
-
-    p.expect(TokenKind::RParen);
-
+    p.with_context(Context::Index, |p| {
+        expr(p);
+        p.expect(TokenKind::RParen);
+    });
     m.complete(p, SyntaxConstruct::ParenExpr.into())
 }
 
-fn matrix_expr(p: &mut Parser) -> CompletedMarker {
-    assert!(p.at(TokenKind::LBracket));
-
+/// Parses `[...]` or `{...}`. Commas, semicolons, newlines and whitespace separate the elements.
+fn matrix_expr(p: &mut Parser, close: TokenKind, construct: SyntaxConstruct) -> CompletedMarker {
     let m = p.start();
     p.bump();
 
-    loop {
-        if p.at(TokenKind::RBracket) {
+    p.with_context(Context::Matrix, |p| {
+        let mut after_comma = false;
+        while !p.at(close) && !p.at_end() {
+            let position = p.position();
+            match p.peek() {
+                Some(TokenKind::Semicolon) => {
+                    p.bump();
+                    after_comma = false;
+                }
+                Some(TokenKind::Comma) if !after_comma => {
+                    p.bump();
+                    after_comma = true;
+                }
+                _ => {
+                    p.start_line();
+                    expr(p);
+                    after_comma = false;
+                }
+            }
+            if p.position() == position {
+                // The error has already been reported
+                if p.peek() != Some(TokenKind::Comma) {
+                    return;
+                }
+                p.skip();
+            }
+        }
+        p.expect(close);
+    });
+
+    m.complete(p, construct.into())
+}
+
+/// Parses comma-separated arguments and the delimiters around them.
+fn arguments(p: &mut Parser, close: TokenKind) {
+    p.bump();
+    p.with_context(Context::Index, |p| {
+        if p.at(close) {
             p.bump();
-            break;
+            return;
         }
-
-        // Handle separators (comma = column sep, semicolon = row sep)
-        if p.at(TokenKind::Comma) || p.at(TokenKind::Semicolon) {
+        loop {
+            argument(p, close);
+            if !p.at(TokenKind::Comma) {
+                break;
+            }
             p.bump();
-            continue;
         }
+        p.expect(close);
+    });
+}
 
-        if p.at_end() {
-            break;
-        }
-
-        // Parse element expression
+fn argument(p: &mut Parser, close: TokenKind) {
+    let is_whole_argument =
+        matches!(p.peek_second(), Some(TokenKind::Comma)) || p.peek_second() == Some(close);
+    if is_whole_argument && p.peek() == Some(TokenKind::Colon) {
+        leaf(p, SyntaxConstruct::MagicColon);
+    } else {
         expr(p);
     }
-
-    m.complete(p, SyntaxConstruct::MatrixExpr.into())
 }
 
-fn string_literal(p: &mut Parser) -> CompletedMarker {
+/// Parses `@name` or `@(parameters) body`.
+fn function_handle(p: &mut Parser) -> CompletedMarker {
     let m = p.start();
-    p.bump(); // opening '
+    p.bump();
 
-    loop {
-        if p.at(TokenKind::Transpose) {
-            p.bump();
-            // '' inside string = escaped literal quote
-            if p.at(TokenKind::Transpose) {
-                p.bump();
-                continue;
-            }
-            break; // closing '
-        }
-        if p.at_end() {
-            break; // unclosed string
-        }
-        p.bump(); // any token → string content
+    if p.at(TokenKind::LParen) {
+        let params = p.start();
+        arguments(p, TokenKind::RParen);
+        params.complete(p, SyntaxConstruct::ParamList.into());
+
+        // Whitespace doesn't separate elements in here
+        let context = match p.context() {
+            Context::Matrix => Context::Statement,
+            other => other,
+        };
+        p.with_context(context, expr);
+        return m.complete(p, SyntaxConstruct::AnonFn.into());
     }
 
-    m.complete(p, SyntaxConstruct::StringLiteral.into())
+    p.expect(TokenKind::Identifier);
+    while p.peek() == Some(TokenKind::Dot) && p.peek_second() == Some(TokenKind::Identifier) {
+        p.bump();
+        p.bump();
+    }
+    m.complete(p, SyntaxConstruct::FnHandle.into())
 }
 
-fn lhs(p: &mut Parser) -> Option<CompletedMarker> {
-    let cm = if p.at(TokenKind::Number) {
-        literal(p)
-    } else if p.at(TokenKind::Identifier) {
-        variable_ref(p)
-    } else if p.at(TokenKind::Minus)
-        || p.at(TokenKind::Plus)
-        || p.at(TokenKind::Not)
-        || p.at(TokenKind::Tilde)
-    {
-        prefix_expr(p)
-    } else if p.at(TokenKind::LParen) {
-        paren_expr(p)
-    } else if p.at(TokenKind::LBracket) {
-        matrix_expr(p)
-    } else if p.at(TokenKind::Transpose) {
-        string_literal(p)
-    } else if let Some(TokenKind::Semicolon) = p.peek() {
-        // Finished expression succesfully
-        p.bump();
-        return None;
-    } else {
+fn lhs(p: &mut Parser, minimum_binding_power: u8) -> Option<CompletedMarker> {
+    p.expecting(Expected::Expression);
+    if p.at_line_end() {
         p.error();
         return None;
+    }
+
+    let cm = match p.peek() {
+        Some(TokenKind::Number) => leaf(p, SyntaxConstruct::Literal),
+        Some(TokenKind::String) => leaf(p, SyntaxConstruct::StringLiteral),
+        Some(TokenKind::EndIndex) => leaf(p, SyntaxConstruct::MagicEnd),
+        Some(TokenKind::Identifier) => variable_ref(p),
+        Some(TokenKind::Tilde)
+            if matches!(
+                p.peek_second(),
+                Some(TokenKind::Comma | TokenKind::RBracket | TokenKind::RParen)
+            ) =>
+        {
+            leaf(p, SyntaxConstruct::Placeholder)
+        }
+        Some(
+            TokenKind::Minus
+            | TokenKind::Plus
+            | TokenKind::Not
+            | TokenKind::Tilde
+            | TokenKind::PlusPlus
+            | TokenKind::MinusMinus,
+        ) => prefix_expr(p, minimum_binding_power),
+        Some(TokenKind::LParen) => paren_expr(p),
+        Some(TokenKind::LBracket) => {
+            matrix_expr(p, TokenKind::RBracket, SyntaxConstruct::MatrixExpr)
+        }
+        Some(TokenKind::LBrace) => matrix_expr(p, TokenKind::RBrace, SyntaxConstruct::CellExpr),
+        Some(TokenKind::At) => function_handle(p),
+        _ => {
+            p.error();
+            return None;
+        }
     };
 
     Some(cm)
 }
 
+/// Parses an operator that comes after its operand, including calls, indexing and field access.
+/// Returns the operand back if there is none.
+fn postfix_expr(
+    p: &mut Parser,
+    lhs: CompletedMarker,
+    minimum_binding_power: u8,
+) -> Result<CompletedMarker, CompletedMarker> {
+    let construct = match p.peek() {
+        Some(TokenKind::LParen) => {
+            let m = lhs.precede(p);
+            arguments(p, TokenKind::RParen);
+            return Ok(m.complete(p, SyntaxConstruct::CallExpr.into()));
+        }
+        Some(TokenKind::LBrace) => {
+            let m = lhs.precede(p);
+            arguments(p, TokenKind::RBrace);
+            return Ok(m.complete(p, SyntaxConstruct::CellIndexExpr.into()));
+        }
+        Some(TokenKind::Dot) => {
+            let m = lhs.precede(p);
+            p.bump();
+            if p.at(TokenKind::LParen) {
+                paren_expr(p);
+            } else {
+                p.expect(TokenKind::Identifier);
+            }
+            return Ok(m.complete(p, SyntaxConstruct::FieldExpr.into()));
+        }
+        // These bind as tightly as powers: `a^b'` is `(a^b)'`
+        Some(
+            TokenKind::Transpose
+            | TokenKind::ElmtTranspose
+            | TokenKind::PlusPlus
+            | TokenKind::MinusMinus,
+        ) if minimum_binding_power < POWER => SyntaxConstruct::PostfixExpr,
+        _ => return Err(lhs),
+    };
+
+    let m = lhs.precede(p);
+    p.bump();
+    Ok(m.complete(p, construct.into()))
+}
+
 fn expr_binding_power(p: &mut Parser, minimum_binding_power: u8) -> Option<CompletedMarker> {
-    let mut lhs = lhs(p)?;
+    p.nested(|p| operators(p, minimum_binding_power))
+}
 
-    loop {
-        // Postfix operators (transpose, element-wise transpose)
-        if p.at(TokenKind::Transpose) || p.at(TokenKind::ElmtTranspose) {
-            let m = lhs.precede(p);
-            p.bump();
-            lhs = m.complete(p, SyntaxConstruct::PostfixExpr.into());
-            continue;
-        }
+/// Parses an operand and all the operators after it that bind tightly enough.
+fn operators(p: &mut Parser, minimum_binding_power: u8) -> Option<CompletedMarker> {
+    let mut lhs = lhs(p, minimum_binding_power)?;
 
-        // Function call / indexing: expr(args)
-        if p.at(TokenKind::LParen) {
-            let m = lhs.precede(p);
-            p.bump();
-            loop {
-                if p.at(TokenKind::RParen) {
-                    p.bump();
-                    break;
-                }
-                if p.at_end() {
-                    break;
-                }
-                // Parse argument expression
-                expr(p);
-                if p.at(TokenKind::Comma) {
-                    p.bump();
-                    continue;
-                }
-                if p.at(TokenKind::RParen) {
-                    p.bump();
-                    break;
-                }
-                // Unexpected token — error recovery
-                p.error();
-                break;
-            }
-            lhs = m.complete(p, SyntaxConstruct::CallExpr.into());
-            continue;
-        }
-
-        let op = if p.at(TokenKind::Plus) {
-            BinaryOp::Add
-        } else if p.at(TokenKind::Minus) {
-            BinaryOp::Sub
-        } else if p.at(TokenKind::Asterisk) {
-            BinaryOp::Mul
-        } else if p.at(TokenKind::Slash) {
-            BinaryOp::Div
-        } else if p.at(TokenKind::ElmtMult) {
-            BinaryOp::ElmtMul
-        } else if p.at(TokenKind::ElmtDiv) {
-            BinaryOp::ElmtDiv
-        } else if p.at(TokenKind::LeftDiv) {
-            BinaryOp::LeftDiv
-        } else if p.at(TokenKind::ElmtLeftDiv) {
-            BinaryOp::ElmtLeftDiv
-        } else if p.at(TokenKind::Caret) {
-            BinaryOp::Pow
-        } else if p.at(TokenKind::ElmtPow) {
-            BinaryOp::ElmtPow
-        } else if p.at(TokenKind::EqualsEquals)
-            || p.at(TokenKind::NotEquals)
-            || p.at(TokenKind::LessThan)
-            || p.at(TokenKind::GreaterThan)
-            || p.at(TokenKind::LessThanEquals)
-            || p.at(TokenKind::GreaterThanEquals)
-            || p.at(TokenKind::TildeEquals)
-        {
-            match p.peek().unwrap() {
-                TokenKind::EqualsEquals => BinaryOp::Eq,
-                TokenKind::NotEquals | TokenKind::TildeEquals => BinaryOp::Neq,
-                TokenKind::LessThan => BinaryOp::Lt,
-                TokenKind::GreaterThan => BinaryOp::Gt,
-                TokenKind::LessThanEquals => BinaryOp::Le,
-                TokenKind::GreaterThanEquals => BinaryOp::Ge,
-                _ => unreachable!(),
-            }
-        } else if p.at(TokenKind::And) {
-            BinaryOp::And
-        } else if p.at(TokenKind::Or) {
-            BinaryOp::Or
-        } else if p.at(TokenKind::Colon) {
-            BinaryOp::Colon
-        } else if p.at(TokenKind::Equals) {
-            BinaryOp::Assign
-        } else if let Some(TokenKind::Semicolon) = p.peek() {
-            // Finished expression unsuccesfully
-            p.bump();
+    while !p.at_line_end() && !p.at_new_element() {
+        if p.is_too_tall() {
+            p.expecting(Expected::LessNesting);
             break;
-        } else {
+        }
+
+        lhs = match postfix_expr(p, lhs, minimum_binding_power) {
+            Ok(postfix) => {
+                lhs = postfix;
+                continue;
+            }
+            Err(lhs) => lhs,
+        };
+
+        let Some((left_binding_power, right_binding_power)) = p.peek().and_then(binding_power)
+        else {
             // We're not at an operator; we don't know what to do next, so we return and let the
             // caller decide.
             break;
         };
-
-        let (left_binding_power, right_binding_power) = op.binding_power();
-
         if left_binding_power < minimum_binding_power {
             break;
         }
         p.bump();
 
         let m = lhs.precede(p);
-
         let parsed_rhs = expr_binding_power(p, right_binding_power).is_some();
         lhs = m.complete(p, SyntaxConstruct::InfixExpr.into());
 
@@ -580,7 +612,7 @@ Root@0..19
                     LParen@0..1 "("
                     VariableRef@1..4
                       Identifier@1..4 "foo"
-                error at 1..4: expected '', '.'', '(', '+', '-', '*', '/', '.*', './', '\', '.\', '^', '.^', '==', '!=', '<', '>', '<=', '>=', '~=', '&&', '||', ':', '=' or ')'"#]],
+                error at 1..4: expected ')'"#]],
         );
     }
 
@@ -608,8 +640,7 @@ Root@0..19
                       Literal@1..2
                         Number@1..2 "1"
                       Plus@2..3 "+"
-                error at 2..3: expected number, identifier, '-', '+', '!', '~', '(', '[' or ''
-                error at 2..3: expected ')'"#]],
+                error at 2..3: expected expression"#]],
         );
     }
 
@@ -665,21 +696,21 @@ Root@0..6
     }
 
     #[test]
-    fn parse_power_right_assoc() {
+    fn parse_power_left_assoc() {
         check(
             "1^2^3",
             expect![[r#"
-Root@0..5
-  InfixExpr@0..5
-    Literal@0..1
-      Number@0..1 "1"
-    Caret@1..2 "^"
-    InfixExpr@2..5
-      Literal@2..3
-        Number@2..3 "2"
-      Caret@3..4 "^"
-      Literal@4..5
-        Number@4..5 "3""#]],
+                Root@0..5
+                  InfixExpr@0..5
+                    InfixExpr@0..3
+                      Literal@0..1
+                        Number@0..1 "1"
+                      Caret@1..2 "^"
+                      Literal@2..3
+                        Number@2..3 "2"
+                    Caret@3..4 "^"
+                    Literal@4..5
+                      Number@4..5 "3""#]],
         );
     }
 
@@ -1009,11 +1040,9 @@ Root@0..7
         check(
             "'hello'",
             expect![[r#"
-Root@0..7
-  StringLiteral@0..7
-    Transpose@0..1 "'"
-    Identifier@1..6 "hello"
-    Transpose@6..7 "'""#]],
+                Root@0..7
+                  StringLiteral@0..7
+                    String@0..7 "'hello'""#]],
         );
     }
 
@@ -1022,10 +1051,9 @@ Root@0..7
         check(
             "''",
             expect![[r#"
-Root@0..2
-  StringLiteral@0..2
-    Transpose@0..1 "'"
-    Transpose@1..2 "'""#]],
+                Root@0..2
+                  StringLiteral@0..2
+                    String@0..2 "''""#]],
         );
     }
 
@@ -1034,14 +1062,9 @@ Root@0..2
         check(
             "'it''s'",
             expect![[r#"
-            Root@0..7
-              StringLiteral@0..7
-                Transpose@0..1 "'"
-                Identifier@1..3 "it"
-                Transpose@3..4 "'"
-                Transpose@4..5 "'"
-                Identifier@5..6 "s"
-                Transpose@6..7 "'""#]],
+                Root@0..7
+                  StringLiteral@0..7
+                    String@0..7 "'it''s'""#]],
         );
     }
 
@@ -1050,10 +1073,9 @@ Root@0..2
         check(
             "'hello",
             expect![[r#"
-Root@0..6
-  StringLiteral@0..6
-    Transpose@0..1 "'"
-    Identifier@1..6 "hello""#]],
+                Root@0..6
+                  StringLiteral@0..6
+                    String@0..6 "'hello""#]],
         );
     }
 
@@ -1062,20 +1084,16 @@ Root@0..6
         check(
             "['a', 'b']",
             expect![[r#"
-Root@0..10
-  MatrixExpr@0..10
-    LBracket@0..1 "["
-    StringLiteral@1..4
-      Transpose@1..2 "'"
-      Identifier@2..3 "a"
-      Transpose@3..4 "'"
-    Comma@4..5 ","
-    Whitespace@5..6 " "
-    StringLiteral@6..9
-      Transpose@6..7 "'"
-      Identifier@7..8 "b"
-      Transpose@8..9 "'"
-    RBracket@9..10 "]""#]],
+                Root@0..10
+                  MatrixExpr@0..10
+                    LBracket@0..1 "["
+                    StringLiteral@1..4
+                      String@1..4 "'a'"
+                    Comma@4..5 ","
+                    Whitespace@5..6 " "
+                    StringLiteral@6..9
+                      String@6..9 "'b'"
+                    RBracket@9..10 "]""#]],
         );
     }
 }

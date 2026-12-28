@@ -2,9 +2,35 @@ use lexer::TokenKind;
 use std::fmt;
 use text_size::TextRange;
 
+/// Something that would have been valid where an error was found.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Expected {
+    Token(TokenKind),
+    Expression,
+    EndOfStatement,
+    LessNesting,
+}
+
+impl From<TokenKind> for Expected {
+    fn from(kind: TokenKind) -> Self {
+        Self::Token(kind)
+    }
+}
+
+impl fmt::Display for Expected {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Token(kind) => write!(f, "{kind}"),
+            Self::Expression => f.write_str("expression"),
+            Self::EndOfStatement => f.write_str("end of statement"),
+            Self::LessNesting => f.write_str("less nesting"),
+        }
+    }
+}
+
 #[derive(Debug, PartialEq)]
 pub struct ParseError {
-    pub(super) expected: Vec<TokenKind>,
+    pub(super) expected: Vec<Expected>,
     pub(super) found: Option<TokenKind>,
     pub range: TextRange,
 }
@@ -53,7 +79,7 @@ mod tests {
         output: expect_test::Expect,
     ) {
         let error = ParseError {
-            expected,
+            expected: expected.into_iter().map(Expected::from).collect(),
             found,
             range: {
                 let start = range.start.into();

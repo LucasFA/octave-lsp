@@ -86,6 +86,30 @@ pub enum SyntaxConstruct {
     SwitchStmt,
     TryStmt,
     UnwindProtectStmt,
+    DoUntilStmt,
+    ReturnStmt,
+    /// `global` or `persistent`
+    DeclStmt,
+    /// Command syntax, as in `hold on`
+    CommandExpr,
+    /// `{1, 2}`
+    CellExpr,
+    /// `c{1}`
+    CellIndexExpr,
+    /// `s.a` or `s.(name)`
+    FieldExpr,
+    /// `@(x) x + 1`
+    AnonFn,
+    /// The parameters of an anonymous function
+    ParamList,
+    /// `@sin`
+    FnHandle,
+    /// `:` as an index
+    MagicColon,
+    /// `end` as an index
+    MagicEnd,
+    /// `~` in place of an unused output or parameter
+    Placeholder,
 }
 
 impl From<SyntaxKind> for u16 {
