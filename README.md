@@ -3,19 +3,19 @@ An (in progress!) implementation of the [LSP protocol](https://microsoft.github.
 
 ## Description
 
-This is a language server for the Octave language, written in Rust. It is currently in development, and is not yet ready for use.
+This is a language server for the Octave language, written in Rust. It is in development and there are no releases yet, but it can be built from source.
 
 It is intended to be used as an extension to your editor of choice in order to provide IDE features.
 
 ## Features
-None yet!
-<!-- 
-- [ ] Diagnostics
-- [ ] Hover
-- [ ] Completion
-- [ ] Signature Help
-- [ ] Go to Definition
-- [ ] Rename -->
+
+- [x] Diagnostics: syntax errors, following GNU Octave 8.4
+- [x] Document symbols
+- [x] Go to definition: in the document, and functions in the same directory or its `private` directory
+- [x] Hover: headers and help of functions, and definitions of variables
+- [x] Completion
+- [ ] Signature help
+- [ ] Rename
 
 ## Installation
 
@@ -25,14 +25,18 @@ The extension is not yet published to the marketplace.
 
 ### From source
 
-It should probably go something like this:
-
 1. Clone the repository
-2. Install rust and node.js
+2. Install Rust
 3. Run `cargo build --release` in the root directory
-4. Run `npm install` in the editors/code directory
-5. Open the `client` directory in vscode and press F5 to start the extension
 
+The server is `target/release/octave-lsp`. It communicates through stdin and stdout, and needs no arguments, so any editor that supports the LSP can be configured to run it for Octave files.
+
+To try the VS Code extension:
+
+1. Install Node.js
+2. Run `npm install` in the `editors/code` directory
+3. Open the `editors/code` directory in VS Code and press F5
+4. In the new window, set `octave-lsp.server.path` to the path of the server
 
 ## Contributing
 
