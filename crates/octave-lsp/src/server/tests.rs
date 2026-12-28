@@ -218,3 +218,57 @@ fn hover() {
     assert_eq!(hover(3, 3), Value::Null);
     client.stop();
 }
+
+#[test]
+fn completion() {
+    let directory = TemporaryDirectory::new(
+        "completion",
+        &[("zz_a.m", ""), ("private/zz_b.m", ""), ("zz_c.txt", "")],
+    );
+    let uri = to_uri(&directory.0.join("main.m")).unwrap().to_string();
+    let mut client = Client::start();
+    client.open_uri(&uri, "x = zz");
+    let params = json!({
+        "textDocument": {"uri": uri}, "position": {"line": 0, "character": 6}
+    });
+    let completions = client.request("textDocument/completion", params);
+    let mut labels: Vec<_> = completions
+        .result
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["label"].as_str().unwrap().to_string())
+        .collect();
+    labels.sort();
+    assert_eq!(labels, ["zz_a", "zz_b"]);
+    client.stop();
+}
+
+/// Everything has to work in the middle of writing any code.
+#[test]
+fn incomplete_code_does_not_panic() {
+    const TEXT: &str = "classdef c < h\n properties (A)\n p = 1;\n end\n methods\n \
+        function [o, ~] = set.p (o, v = 2)\n % é\n o.p(end) = @(x) x.a.(v) + \"s\";\n end\n end\nend\n\
+        function f\n try\n global g = {1, 'a' ; g'};\n catch e\n hold on\n end\n\
+        for k = 1:3, [a.b, c{2}] = @f; end\n";
+
+    let offsets = || (0..=TEXT.len()).filter(|offset| TEXT.is_char_boundary(*offset));
+    for length in offsets() {
+        let text = &TEXT[..length];
+        let root = parser::parse(text).syntax();
+        let _ = super::diagnostics(text);
+        let _ = crate::symbols::document_symbols(&root);
+        // While writing, the cursor is at the end
+        let first = if length == TEXT.len() { 0 } else { length };
+        for offset in offsets().filter(|offset| (first..=length).contains(offset)) {
+            let offset = u32::try_from(offset).unwrap().into();
+            let _ = crate::completion::completions(&root, offset, &[]);
+            if let Some(crate::definition::Definition::Local(name)) =
+                crate::definition::definition(&root, offset)
+            {
+                assert!(crate::hover::describe(&root, name).is_some());
+            }
+        }
+    }
+}

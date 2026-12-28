@@ -682,6 +682,18 @@ impl FnDef {
             .to_owned()
     }
 
+    /// Whether it ends with `end` or `endfunction`.
+    #[must_use]
+    pub fn is_closed(&self) -> bool {
+        let mut tokens = self
+            .0
+            .children_with_tokens()
+            .filter_map(SyntaxElement::into_token);
+        tokens.any(|token| {
+            token.kind() == TokenKind::EndKw.into() || token.kind() == TokenKind::EndFnKw.into()
+        })
+    }
+
     pub fn body(&self) -> impl Iterator<Item = Stmt> {
         let header = self.header();
         self.0

@@ -9,19 +9,23 @@ use lsp_types::notification::{
     DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument, Notification as _,
     PublishDiagnostics,
 };
-use lsp_types::request::{DocumentSymbolRequest, GotoDefinition, HoverRequest, Request as _};
+use lsp_types::request::{
+    Completion, DocumentSymbolRequest, GotoDefinition, HoverRequest, Request as _,
+};
 use lsp_types::{
-    Diagnostic, DiagnosticSeverity, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
-    DidOpenTextDocumentParams, DocumentSymbolParams, DocumentSymbolResponse, GotoDefinitionParams,
-    GotoDefinitionResponse, Hover, HoverContents, HoverParams, HoverProviderCapability, Location,
-    MarkupContent, MarkupKind, OneOf, PublishDiagnosticsParams, ServerCapabilities,
-    TextDocumentPositionParams, TextDocumentSyncCapability, TextDocumentSyncKind, Uri,
+    CompletionOptions, CompletionParams, CompletionResponse, Diagnostic, DiagnosticSeverity,
+    DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
+    DocumentSymbolParams, DocumentSymbolResponse, GotoDefinitionParams, GotoDefinitionResponse,
+    Hover, HoverContents, HoverParams, HoverProviderCapability, Location, MarkupContent,
+    MarkupKind, OneOf, PublishDiagnosticsParams, ServerCapabilities, TextDocumentPositionParams,
+    TextDocumentSyncCapability, TextDocumentSyncKind, Uri,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use syntax::SyntaxNode;
 use text_size::TextRange;
 
+use crate::completion::completions;
 use crate::definition::{Definition, definition, main_name, name_at};
 use crate::files;
 use crate::hover;
@@ -47,6 +51,10 @@ fn serve(connection: &Connection) -> Result<()> {
         text_document_sync: Some(TextDocumentSyncCapability::Kind(TextDocumentSyncKind::FULL)),
         document_symbol_provider: Some(OneOf::Left(true)),
         definition_provider: Some(OneOf::Left(true)),
+        completion_provider: Some(CompletionOptions {
+            trigger_characters: Some(vec![".".to_string()]),
+            ..CompletionOptions::default()
+        }),
         hover_provider: Some(HoverProviderCapability::Simple(true)),
         ..ServerCapabilities::default()
     };
@@ -105,6 +113,9 @@ impl Server<'_> {
             HoverRequest::METHOD => answer(params, |params: HoverParams| {
                 self.hover(&params.text_document_position_params)
             }),
+            Completion::METHOD => answer(params, |params: CompletionParams| {
+                self.completions(&params.text_document_position)
+            }),
             method => {
                 let message = format!("unknown method: {method}");
                 let code = ErrorCode::MethodNotFound as i32;
@@ -146,6 +157,15 @@ impl Server<'_> {
             }),
             range: Some(to_range(text, name.text_range())),
         })
+    }
+
+    fn completions(&self, params: &TextDocumentPositionParams) -> Option<CompletionResponse> {
+        let uri = &params.text_document.uri;
+        let text = self.documents.get(uri.as_str())?;
+        let offset = to_offset(text, params.position);
+        let external = files::to_path(uri).map(|path| files::visible_functions(&path));
+        let external = external.unwrap_or_default();
+        Some(completions(&self.syntax(uri)?, offset, &external).into())
     }
 
     /// Finds what the name at a position of a document refers to.

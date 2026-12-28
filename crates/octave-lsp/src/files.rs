@@ -53,7 +53,7 @@ pub fn to_uri(path: &Path) -> Option<Uri> {
 /// Returns the directories with the functions that can be called from a file, starting with the
 /// ones that take precedence. These are the only ones known without running Octave: its own
 /// directory and the private functions in it.
-pub fn visible_directories(caller: &Path) -> Vec<PathBuf> {
+fn visible_directories(caller: &Path) -> Vec<PathBuf> {
     let mut directories = Vec::new();
     for directory in caller.ancestors().skip(1) {
         directories.push(directory.join("private"));
@@ -74,6 +74,22 @@ pub fn find_function(caller: &Path, name: &str) -> Option<PathBuf> {
         .into_iter()
         .map(|directory| directory.join(format!("{name}.m")))
         .find(|path| path.is_file())
+}
+
+/// Returns the names of the functions that can be called from a file, along with scripts.
+pub fn visible_functions(caller: &Path) -> Vec<String> {
+    let mut names = Vec::new();
+    for directory in visible_directories(caller) {
+        for entry in std::fs::read_dir(directory).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.extension().is_some_and(|extension| extension == "m")
+                && let Some(name) = path.file_stem().and_then(|name| name.to_str())
+            {
+                names.push(name.to_string());
+            }
+        }
+    }
+    names
 }
 
 #[cfg(test)]

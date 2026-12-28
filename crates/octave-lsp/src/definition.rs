@@ -39,8 +39,9 @@ pub fn definition(root: &SyntaxNode, offset: TextSize) -> Option<Definition> {
         _ => return None,
     }
 
-    Some(match find_function(root, name.text()) {
-        Some(function) => Definition::Local(function),
+    let function = functions(root).find(|(function, _)| function == name.text());
+    Some(match function {
+        Some((_, range)) => Definition::Local(range),
         None => Definition::External(name.text().to_string()),
     })
 }
@@ -106,13 +107,15 @@ fn collect_variables(node: &SyntaxNode, variables: &mut Vec<SyntaxToken>) {
     }
 }
 
-/// Finds the function of a document with the given name.
-fn find_function(root: &SyntaxNode, name: &str) -> Option<TextRange> {
+/// Returns the names of the functions of a document, and where they are.
+pub fn functions(root: &SyntaxNode) -> impl Iterator<Item = (String, TextRange)> {
     root.children()
         .filter_map(FnDef::cast)
         .filter_map(|function| function.name())
-        .find(|function| name_text(function) == name)
-        .map(|function| trimmed_range(&function))
+        .map(|name| {
+            let text = name.text().to_string().trim_end().to_string();
+            (text, trimmed_range(&name))
+        })
 }
 
 /// Returns the name of the function or class that other files see: the first one.
@@ -134,7 +137,8 @@ fn find_member(root: &SyntaxNode, name: &str) -> Option<TextRange> {
         .map(|member| member.text_range())
 }
 
-fn member_names(block: &ClassBlock) -> Vec<SyntaxToken> {
+/// Returns the names of what is defined in a block of a class.
+pub fn member_names(block: &ClassBlock) -> Vec<SyntaxToken> {
     let is_attributes = |node: &SyntaxNode| node.kind() == SyntaxConstruct::ClassAttributes.into();
     let members = block
         .syntax()
@@ -146,11 +150,6 @@ fn member_names(block: &ClassBlock) -> Vec<SyntaxToken> {
             None => member.first_token(),
         })
         .collect()
-}
-
-/// The text of a node without the trivia at its end.
-fn name_text(node: &SyntaxNode) -> String {
-    node.text().to_string().trim_end().to_string()
 }
 
 #[cfg(test)]

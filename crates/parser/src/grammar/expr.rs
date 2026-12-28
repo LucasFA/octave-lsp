@@ -296,7 +296,10 @@ fn postfix_expr(
         Some(TokenKind::Dot) => {
             let m = lhs.precede(p);
             p.bump();
-            if p.at(TokenKind::LParen) {
+            if p.at_line_end() {
+                p.expecting(TokenKind::Identifier);
+                p.error();
+            } else if p.at(TokenKind::LParen) {
                 paren_expr(p);
             } else {
                 p.expect(TokenKind::Identifier);

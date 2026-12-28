@@ -6,6 +6,7 @@
 #![warn(missing_docs)]
 #![warn(clippy::pedantic)]
 
+mod completion;
 mod definition;
 mod files;
 mod hover;
