@@ -74,11 +74,16 @@ cargo fuzz run main -- -max_len=64
 
 ### Current state
 
-It can be started with F5 from `editors/code`. It needs `octave-lsp.server.path` to be set, because
-the server is only bundled in packages.
+It can be started with F5 from `editors/code`. The server is only bundled in packages, so build it and
+either set `octave-lsp.server.path` or link it, for example in Linux:
+
+```sh
+mkdir -p editors/code/server/x86_64-unknown-linux-gnu
+ln -s "$PWD/target/debug/octave-lsp" editors/code/server/x86_64-unknown-linux-gnu/
+```
 
 `.github/workflows/vscode.yml` builds a package for each platform, with the server inside
-`server/<rust target>/`, and tests them in VS Code. To do it locally, after copying the server there:
+`server/<target>/`, and tests them in VS Code. To do it locally, after copying the server there:
 
 ```sh
 npm run package -- --target linux-x64 --out octave-lsp.vsix

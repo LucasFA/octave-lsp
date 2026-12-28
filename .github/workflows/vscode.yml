@@ -47,8 +47,11 @@ jobs:
       run: |
         rustup target add ${{ matrix.rust }}
         cargo build --release --locked -p octave-lsp --target ${{ matrix.rust }}
-        mkdir -p server/${{ matrix.rust }}
-        cp ../../target/${{ matrix.rust }}/release/octave-lsp${{ runner.os == 'Windows' && '.exe' || '' }} server/${{ matrix.rust }}/
+        # The extension uses the same directory on Linux regardless of the libc
+        target=${{ matrix.rust }}
+        directory=server/${target/musl/gnu}
+        mkdir -p "$directory"
+        cp ../../target/$target/release/octave-lsp${{ runner.os == 'Windows' && '.exe' || '' }} "$directory"
     - name: Test the server
       if: matrix.test
       run: cargo test --release --locked --workspace --target ${{ matrix.rust }}
