@@ -9,6 +9,7 @@ pub(crate) enum Expected {
     Expression,
     EndOfStatement,
     LessNesting,
+    ClassBlock,
 }
 
 impl From<TokenKind> for Expected {
@@ -24,6 +25,7 @@ impl fmt::Display for Expected {
             Self::Expression => f.write_str("expression"),
             Self::EndOfStatement => f.write_str("end of statement"),
             Self::LessNesting => f.write_str("less nesting"),
+            Self::ClassBlock => f.write_str("'properties', 'methods', 'events', 'enumeration'"),
         }
     }
 }

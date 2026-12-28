@@ -48,6 +48,10 @@ pub enum Stmt {
         is_persistent: bool,
         variables: Vec<Stmt>,
     },
+    /// The contents of all the blocks of a class
+    ClassDef {
+        body: Vec<Stmt>,
+    },
     Break,
     Continue,
     Return,
@@ -115,6 +119,11 @@ pub enum Expr {
     Command {
         name: SmolStr,
         args: Vec<SmolStr>,
+    },
+    /// `method@superclass`
+    SuperclassRef {
+        expr: ExprIdx,
+        superclass: SmolStr,
     },
     /// `:` as an index
     MagicColon,

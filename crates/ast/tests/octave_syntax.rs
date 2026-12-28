@@ -204,6 +204,33 @@ fn functions() {
 }
 
 #[test]
+fn classes() {
+    check_valid(&[
+        "classdef foo\nend",
+        "classdef foo < bar & pkg.baz\nendclassdef",
+        "classdef (Sealed = true) foo\n properties\n a = 1\n c;\n endproperties\nend",
+        "classdef foo\n properties (Constant, Access = private)\n a = pi;\n end\nend",
+        "classdef foo\n events\n changed;\n endevents\nend",
+        "classdef foo\n enumeration\n red (1);\n blue (2);\n endenumeration\nend",
+        "classdef foo < bar\n methods\n function obj = foo (x)\n obj@bar (x);\n end\n \
+         function set.a (obj, v)\n obj.a = v;\n end\n endmethods\nend",
+        "classdef foo\n methods (Static)\n function r = f ()\n r = obj.f@bar (1);\n end\n end\nend",
+        "methods = 1; properties = methods; events (1);",
+    ]);
+    check_invalid(&[
+        "classdef foo\n x = 1;\nend",
+        "classdef foo\n properties\n a = 1 b\n end\nend",
+        "classdef foo\n methods\n end",
+        "classdef\nend",
+    ]);
+}
+
+#[test]
+fn function_named_end() {
+    check_valid(&["function r = end (x, k, n)\n r = 1;\nend"]);
+}
+
+#[test]
 fn one_error_per_mistake() {
     for input in [
         "y = );\nx = 1;",
@@ -237,6 +264,8 @@ fn corpus() {
 
     let mut files = Vec::new();
     visit(std::env::var("OCTAVE_CORPUS").unwrap().as_ref(), &mut files);
+    // Octave has it to test that it's invalid
+    files.retain(|file| !file.ends_with("classdef/plist_t1.m"));
     let mut failures = 0;
     for file in &files {
         let text = String::from_utf8_lossy(&std::fs::read(file).unwrap()).into_owned();

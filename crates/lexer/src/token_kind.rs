@@ -101,6 +101,18 @@ pub enum TokenKind {
     GlobalKw,
     #[token("persistent")]
     PersistentKw,
+    #[token("classdef")]
+    ClassdefKw,
+    #[token("endclassdef")]
+    EndClassdefKw,
+    #[token("endproperties")]
+    EndPropertiesKw,
+    #[token("endmethods")]
+    EndMethodsKw,
+    #[token("endevents")]
+    EndEventsKw,
+    #[token("endenumeration")]
+    EndEnumerationKw,
     #[token("end")]
     EndKw,
 
@@ -345,6 +357,12 @@ impl fmt::Display for TokenKind {
             Self::ReturnKw => "'return'",
             Self::GlobalKw => "'global'",
             Self::PersistentKw => "'persistent'",
+            Self::ClassdefKw => "'classdef'",
+            Self::EndClassdefKw => "'endclassdef'",
+            Self::EndPropertiesKw => "'endproperties'",
+            Self::EndMethodsKw => "'endmethods'",
+            Self::EndEventsKw => "'endevents'",
+            Self::EndEnumerationKw => "'endenumeration'",
             Self::EndKw | Self::EndIndex => "'end'",
         })
     }
@@ -700,7 +718,7 @@ mod tests {
     }
 
     // Test with full coverage. An error here would be hard to debug
-    fn to_kw_or_not_to_kw() -> ([TokenKind; 30], [TokenKind; 60]) {
+    fn to_kw_or_not_to_kw() -> ([TokenKind; 36], [TokenKind; 60]) {
         use crate::TokenKind::*;
         let keywords = [
             FnKw,
@@ -732,6 +750,12 @@ mod tests {
             ReturnKw,
             GlobalKw,
             PersistentKw,
+            ClassdefKw,
+            EndClassdefKw,
+            EndPropertiesKw,
+            EndMethodsKw,
+            EndEventsKw,
+            EndEnumerationKw,
             EndKw,
         ];
 

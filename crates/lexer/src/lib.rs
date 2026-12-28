@@ -29,6 +29,18 @@ enum Nesting {
     AnonFnBody,
 }
 
+/// What the next token is part of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum State {
+    /// The next token is the first of a statement.
+    StatementStart,
+    Statement,
+    /// The arguments of a command, as in `hold on`.
+    Command,
+    /// Between `function` and the name of the function.
+    FunctionHeader,
+}
+
 pub struct Lexer<'a> {
     inner: logos::Lexer<'a, TokenKind>,
     source: &'a str,
@@ -39,8 +51,7 @@ pub struct Lexer<'a> {
     previous: Option<TokenKind>,
     /// Whether there is trivia between `previous` and the next token.
     after_space: bool,
-    at_statement_start: bool,
-    in_command: bool,
+    state: State,
     /// Length of `nesting` outside the parameter list of the anonymous function being read.
     anon_fn_params: Option<usize>,
     /// Identifiers seen so far, which are unlikely to be commands.
@@ -57,8 +68,7 @@ impl<'a> Lexer<'a> {
             nesting: Vec::new(),
             previous: None,
             after_space: false,
-            at_statement_start: true,
-            in_command: false,
+            state: State::StatementStart,
             anon_fn_params: None,
             seen: HashSet::new(),
         }
@@ -120,6 +130,8 @@ impl<'a> Lexer<'a> {
                 TokenKind::Identifier
             }
             TokenKind::EndKw if !self.nesting.is_empty() => TokenKind::EndIndex,
+            // A class can define a method called `end`
+            TokenKind::EndKw if self.state == State::FunctionHeader => TokenKind::Identifier,
             // No other keyword is valid inside brackets, so they must be missing the closing one
             _ if kind.is_keyword_statement() => {
                 self.nesting.clear();
@@ -148,12 +160,13 @@ impl<'a> Lexer<'a> {
         if kind.is_trivia() {
             self.after_space = true;
             if kind == TokenKind::Newline && self.nesting.is_empty() {
-                self.at_statement_start = true;
+                self.state = State::StatementStart;
                 self.previous = None;
             }
             return;
         }
 
+        let mut state = State::Statement;
         let mut previous = Some(kind);
         match kind {
             // Not valid inside parentheses, so they must be missing the closing one
@@ -185,8 +198,8 @@ impl<'a> Lexer<'a> {
                 }
             }
             TokenKind::Identifier => {
-                if self.at_statement_start && self.is_command(text) {
-                    self.in_command = true;
+                if self.state == State::StatementStart && self.is_command(text) {
+                    state = State::Command;
                 } else {
                     self.seen.insert(text);
                 }
@@ -194,18 +207,30 @@ impl<'a> Lexer<'a> {
             _ => {}
         }
 
-        self.at_statement_start = self.nesting.is_empty()
-            && matches!(
-                kind,
+        if self.nesting.is_empty() {
+            match kind {
                 TokenKind::Semicolon
-                    | TokenKind::Comma
-                    | TokenKind::ElseKw
-                    | TokenKind::DoKw
-                    | TokenKind::TryKw
-                    | TokenKind::OtherwiseKw
-                    | TokenKind::UnwindProtectKw
-                    | TokenKind::UnwindProtectCleanupKw
-            );
+                | TokenKind::Comma
+                | TokenKind::ElseKw
+                | TokenKind::DoKw
+                | TokenKind::TryKw
+                | TokenKind::OtherwiseKw
+                | TokenKind::UnwindProtectKw
+                | TokenKind::UnwindProtectCleanupKw => state = State::StatementStart,
+                TokenKind::FnKw => state = State::FunctionHeader,
+                TokenKind::CommandArg => state = State::Command,
+                // The outputs come before the name
+                TokenKind::Identifier | TokenKind::RBracket | TokenKind::Equals
+                    if self.state == State::FunctionHeader =>
+                {
+                    state = State::FunctionHeader;
+                }
+                _ => {}
+            }
+        } else if self.state == State::FunctionHeader {
+            state = State::FunctionHeader;
+        }
+        self.state = state;
         self.previous = previous;
         self.after_space = false;
     }
@@ -385,7 +410,7 @@ impl<'a> Iterator for Lexer<'a> {
     type Item = Token<'a>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let command_token = if self.in_command {
+        let command_token = if self.state == State::Command {
             self.command_token()
         } else {
             None
@@ -394,7 +419,9 @@ impl<'a> Iterator for Lexer<'a> {
         let kind = if let Some(kind) = command_token {
             kind
         } else {
-            self.in_command = false;
+            if self.state == State::Command {
+                self.state = State::Statement;
+            }
             match self.inner.next()? {
                 Ok(kind) => self.refine(kind),
                 Err(()) => TokenKind::Error,

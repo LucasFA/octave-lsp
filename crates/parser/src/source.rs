@@ -127,6 +127,6 @@ impl<'t, 'input> Source<'t, 'input> {
             TokenKind::EndTryKw,
             TokenKind::EndUnwindProtectKw,
         ]);
-        count(&[TokenKind::EndFnKw]) > 0 || (functions > 0 && ends > blocks)
+        count(&[TokenKind::EndFnKw, TokenKind::ClassdefKw]) > 0 || (functions > 0 && ends > blocks)
     }
 }

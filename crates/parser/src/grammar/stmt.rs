@@ -26,6 +26,11 @@ fn at_block_end(p: &mut Parser) -> bool {
         Some(kind) => matches!(
             kind,
             TokenKind::EndKw
+                | TokenKind::EndClassdefKw
+                | TokenKind::EndPropertiesKw
+                | TokenKind::EndMethodsKw
+                | TokenKind::EndEventsKw
+                | TokenKind::EndEnumerationKw
                 | TokenKind::EndFnKw
                 | TokenKind::EndIfKw
                 | TokenKind::EndForKw
@@ -59,6 +64,7 @@ fn stmt(p: &mut Parser) {
     p.nested(|p| {
         match p.peek() {
             Some(TokenKind::FnKw) => fn_def(p),
+            Some(TokenKind::ClassdefKw) => class_def(p),
             Some(TokenKind::IfKw) => if_stmt(p),
             Some(TokenKind::ForKw) => for_loop(p, TokenKind::EndForKw),
             Some(TokenKind::ParForKw) => for_loop(p, TokenKind::EndParForKw),
@@ -108,6 +114,60 @@ fn fn_def(p: &mut Parser) -> CompletedMarker {
     }
 
     m.complete(p, SyntaxConstruct::FnDef.into())
+}
+
+fn class_def(p: &mut Parser) -> CompletedMarker {
+    let m = p.start();
+    p.bump(); // classdef
+
+    if p.at(TokenKind::LParen) {
+        expr::arguments(p, TokenKind::RParen);
+    }
+    if p.at_line_end() {
+        p.expect(TokenKind::Identifier);
+    } else {
+        expr::dotted_name(p);
+    }
+    if p.at(TokenKind::LessThan) {
+        loop {
+            p.bump(); // < or &
+            expr::dotted_name(p);
+            if !p.at(TokenKind::ElmtAnd) {
+                break;
+            }
+        }
+    }
+
+    loop {
+        let end = match p.peek_text() {
+            Some("properties") => TokenKind::EndPropertiesKw,
+            Some("methods") => TokenKind::EndMethodsKw,
+            Some("events") => TokenKind::EndEventsKw,
+            Some("enumeration") => TokenKind::EndEnumerationKw,
+            Some(";" | ",") => {
+                p.bump();
+                continue;
+            }
+            _ => break,
+        };
+        class_block(p, end);
+    }
+
+    p.expecting(Expected::ClassBlock);
+    close(p, TokenKind::EndClassdefKw);
+
+    m.complete(p, SyntaxConstruct::ClassDef.into())
+}
+
+fn class_block(p: &mut Parser, end: TokenKind) {
+    let m = p.start();
+    p.bump();
+    if p.at(TokenKind::LParen) && !p.at_line_end() {
+        expr::arguments(p, TokenKind::RParen);
+    }
+    block(p);
+    close(p, end);
+    m.complete(p, SyntaxConstruct::ClassBlock.into());
 }
 
 fn if_stmt(p: &mut Parser) -> CompletedMarker {

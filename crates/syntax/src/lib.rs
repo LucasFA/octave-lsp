@@ -110,6 +110,11 @@ pub enum SyntaxConstruct {
     MagicEnd,
     /// `~` in place of an unused output or parameter
     Placeholder,
+    ClassDef,
+    /// `properties`, `methods`, `events` or `enumeration`, inside a class
+    ClassBlock,
+    /// `method@superclass`
+    SuperclassRef,
 }
 
 impl From<SyntaxKind> for u16 {

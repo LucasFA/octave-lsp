@@ -64,6 +64,13 @@ impl Database {
                 variables: ast.variables().filter_map(|s| self.lower_stmt(s)).collect(),
             },
             ast::Stmt::ReturnStmt(_) => Stmt::Return,
+            ast::Stmt::ClassDef(ast) => Stmt::ClassDef {
+                body: ast
+                    .blocks()
+                    .flat_map(|block| block.body().collect::<Vec<_>>())
+                    .filter_map(|s| self.lower_stmt(s))
+                    .collect(),
+            },
             ast::Stmt::Expr(ast) => Stmt::Expr(self.lower_expr(Some(ast))),
         };
 
@@ -114,6 +121,10 @@ impl Database {
                 ast::Expr::CommandExpr(ast) => Expr::Command {
                     name: ast.name().unwrap_or_default().into(),
                     args: ast.args().map(Into::into).collect(),
+                },
+                ast::Expr::SuperclassRef(ast) => Expr::SuperclassRef {
+                    expr: self.alloc_expr(ast.expr()),
+                    superclass: ast.superclass().into(),
                 },
                 ast::Expr::MagicColon(_) => Expr::MagicColon,
                 ast::Expr::MagicEnd(_) => Expr::MagicEnd,

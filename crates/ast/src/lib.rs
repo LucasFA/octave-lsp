@@ -64,6 +64,9 @@ impl_typed_syntax_node!(FnHandle);
 impl_typed_syntax_node!(MagicColon);
 impl_typed_syntax_node!(MagicEnd);
 impl_typed_syntax_node!(Placeholder);
+impl_typed_syntax_node!(ClassDef);
+impl_typed_syntax_node!(ClassBlock);
+impl_typed_syntax_node!(SuperclassRef);
 
 /// Returns the operator of an `InfixExpr`, if it's an assignment.
 fn assignment_operator(node: &SyntaxNode) -> Option<TokenKind> {
@@ -192,6 +195,7 @@ impl Expr {
                 SyntaxConstruct::MagicColon => Self::MagicColon(MagicColon(node)),
                 SyntaxConstruct::MagicEnd => Self::MagicEnd(MagicEnd(node)),
                 SyntaxConstruct::Placeholder => Self::Placeholder(Placeholder(node)),
+                SyntaxConstruct::SuperclassRef => Self::SuperclassRef(SuperclassRef(node)),
                 SyntaxConstruct::Root => unreachable!(),
                 SyntaxConstruct::Error
                 | SyntaxConstruct::Block
@@ -207,7 +211,9 @@ impl Expr {
                 | SyntaxConstruct::DoUntilStmt
                 | SyntaxConstruct::ReturnStmt
                 | SyntaxConstruct::DeclStmt
-                | SyntaxConstruct::ParamList => return None,
+                | SyntaxConstruct::ParamList
+                | SyntaxConstruct::ClassDef
+                | SyntaxConstruct::ClassBlock => return None,
             };
         } else {
             return None;
@@ -516,6 +522,31 @@ impl FnHandle {
     }
 }
 
+impl ClassDef {
+    pub fn blocks(&self) -> impl Iterator<Item = ClassBlock> {
+        self.0.children().filter_map(ClassBlock::cast)
+    }
+}
+
+impl ClassBlock {
+    pub fn body(&self) -> impl Iterator<Item = Stmt> {
+        self.0.children().filter_map(Stmt::cast)
+    }
+}
+
+impl SuperclassRef {
+    /// The method or object before the `@`.
+    #[must_use]
+    pub fn expr(&self) -> Option<Expr> {
+        self.0.children().find_map(Expr::cast)
+    }
+
+    #[must_use]
+    pub fn superclass(&self) -> String {
+        texts(&self.0, &[TokenKind::Identifier, TokenKind::Dot]).collect()
+    }
+}
+
 impl DoUntilStmt {
     pub fn body(&self) -> impl Iterator<Item = Stmt> {
         self.children_around_until(true).filter_map(Stmt::cast)
@@ -630,6 +661,7 @@ pub enum Stmt {
     DoUntilStmt(DoUntilStmt),
     ReturnStmt(ReturnStmt),
     DeclStmt(DeclStmt),
+    ClassDef(ClassDef),
     Expr(Expr),
 }
 
@@ -668,6 +700,9 @@ impl Stmt {
             SyntaxKind::SyntaxConstruct(SyntaxConstruct::DeclStmt) => {
                 Self::DeclStmt(DeclStmt(node))
             }
+            SyntaxKind::SyntaxConstruct(SyntaxConstruct::ClassDef) => {
+                Self::ClassDef(ClassDef(node))
+            }
             _ => Self::Expr(Expr::cast(node)?),
         };
         Some(result)
@@ -694,6 +729,7 @@ pub enum Expr {
     MagicColon(MagicColon),
     MagicEnd(MagicEnd),
     Placeholder(Placeholder),
+    SuperclassRef(SuperclassRef),
 }
 
 #[derive(Debug)]

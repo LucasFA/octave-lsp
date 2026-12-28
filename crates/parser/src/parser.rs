@@ -142,6 +142,15 @@ impl<'t, 'input> Parser<'t, 'input> {
         self.source.peek_kind()
     }
 
+    pub(crate) fn peek_text(&mut self) -> Option<&str> {
+        self.source.peek_token().map(|token| token.text)
+    }
+
+    /// Whether there is anything between the previous token and the next one.
+    pub(crate) fn space_before(&mut self) -> bool {
+        self.source.space_before()
+    }
+
     pub(crate) fn peek_second(&mut self) -> Option<TokenKind> {
         self.source.peek_second_kind()
     }

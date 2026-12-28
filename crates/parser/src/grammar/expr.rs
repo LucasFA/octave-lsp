@@ -162,7 +162,7 @@ fn matrix_expr(p: &mut Parser, close: TokenKind, construct: SyntaxConstruct) -> 
 }
 
 /// Parses comma-separated arguments and the delimiters around them.
-fn arguments(p: &mut Parser, close: TokenKind) {
+pub(super) fn arguments(p: &mut Parser, close: TokenKind) {
     p.bump();
     p.with_context(Context::Index, |p| {
         if p.at(close) {
@@ -209,12 +209,17 @@ fn function_handle(p: &mut Parser) -> CompletedMarker {
         return m.complete(p, SyntaxConstruct::AnonFn.into());
     }
 
+    dotted_name(p);
+    m.complete(p, SyntaxConstruct::FnHandle.into())
+}
+
+/// Parses the name of a function or class, which may be in a package: `package.name`.
+pub(super) fn dotted_name(p: &mut Parser) {
     p.expect(TokenKind::Identifier);
     while p.peek() == Some(TokenKind::Dot) && p.peek_second() == Some(TokenKind::Identifier) {
         p.bump();
         p.bump();
     }
-    m.complete(p, SyntaxConstruct::FnHandle.into())
 }
 
 fn lhs(p: &mut Parser, minimum_binding_power: u8) -> Option<CompletedMarker> {
@@ -287,6 +292,12 @@ fn postfix_expr(
                 p.expect(TokenKind::Identifier);
             }
             return Ok(m.complete(p, SyntaxConstruct::FieldExpr.into()));
+        }
+        Some(TokenKind::At) if !p.space_before() => {
+            let m = lhs.precede(p);
+            p.bump();
+            dotted_name(p);
+            return Ok(m.complete(p, SyntaxConstruct::SuperclassRef.into()));
         }
         // These bind as tightly as powers: `a^b'` is `(a^b)'`
         Some(
