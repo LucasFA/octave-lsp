@@ -1,6 +1,8 @@
 #![warn(clippy::pedantic)]
 
 use syntax::{SyntaxConstruct, SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken, TokenKind};
+use text_size::TextRange;
+
 pub mod validation;
 
 pub trait TypedSyntaxNode {
@@ -16,6 +18,13 @@ mod macros {
             #[allow(dead_code)]
             #[derive(Debug)]
             pub struct $struct_name(SyntaxNode);
+            #[allow(dead_code)]
+            impl $struct_name {
+                #[must_use]
+                pub fn syntax(&self) -> &SyntaxNode {
+                    &self.0
+                }
+            }
             impl TypedSyntaxNode for $struct_name {
                 fn cast(node: SyntaxNode) -> Option<Self>
                 where
@@ -213,7 +222,8 @@ impl Expr {
                 | SyntaxConstruct::DeclStmt
                 | SyntaxConstruct::ParamList
                 | SyntaxConstruct::ClassDef
-                | SyntaxConstruct::ClassBlock => return None,
+                | SyntaxConstruct::ClassBlock
+                | SyntaxConstruct::ClassAttributes => return None,
             };
         } else {
             return None;
@@ -500,6 +510,15 @@ impl FieldExpr {
 }
 
 impl AnonFn {
+    /// The names of the parameters.
+    pub fn param_names(&self) -> impl Iterator<Item = SyntaxToken> {
+        self.0
+            .children()
+            .filter(|node| node.kind() == SyntaxConstruct::ParamList.into())
+            .flat_map(|list| list.children())
+            .filter_map(|param| param_name(&param))
+    }
+
     pub fn params(&self) -> impl Iterator<Item = Expr> {
         self.0
             .children()
@@ -523,12 +542,29 @@ impl FnHandle {
 }
 
 impl ClassDef {
+    /// The name, which comes after the attributes if there are any.
+    #[must_use]
+    pub fn name(&self) -> Option<SyntaxToken> {
+        self.0
+            .children_with_tokens()
+            .filter_map(SyntaxElement::into_token)
+            .find(|token| token.kind() == TokenKind::Identifier.into())
+    }
+
     pub fn blocks(&self) -> impl Iterator<Item = ClassBlock> {
         self.0.children().filter_map(ClassBlock::cast)
     }
 }
 
 impl ClassBlock {
+    /// What the block contains: `properties`, `methods`, `events` or `enumeration`.
+    #[must_use]
+    pub fn keyword(&self) -> String {
+        texts(&self.0, &[TokenKind::Identifier])
+            .next()
+            .unwrap_or_default()
+    }
+
     pub fn body(&self) -> impl Iterator<Item = Stmt> {
         self.0.children().filter_map(Stmt::cast)
     }
@@ -584,9 +620,135 @@ impl DeclStmt {
 }
 
 impl FnDef {
-    pub fn body(&self) -> impl Iterator<Item = Stmt> {
-        self.0.children().filter_map(Stmt::cast).skip(1)
+    /// The part between `function` and the body: `[outputs] = name (parameters)`.
+    #[must_use]
+    pub fn header(&self) -> Option<SyntaxNode> {
+        same_line_node_after(&self.0, TokenKind::FnKw)
     }
+
+    /// The header without the outputs: `name (parameters)`.
+    fn signature(&self) -> Option<SyntaxNode> {
+        let header = self.header()?;
+        if assignment_operator(&header).is_some() {
+            header.children().nth(1)
+        } else {
+            Some(header)
+        }
+    }
+
+    /// The node with the name of the function. It isn't a single token in methods like `set.a`.
+    #[must_use]
+    pub fn name(&self) -> Option<SyntaxNode> {
+        let signature = self.signature()?;
+        let name = if signature.kind() == SyntaxConstruct::CallExpr.into() {
+            signature.first_child()?
+        } else {
+            signature
+        };
+        let is_name = [SyntaxConstruct::VariableRef, SyntaxConstruct::FieldExpr]
+            .into_iter()
+            .any(|construct| name.kind() == construct.into());
+        is_name.then_some(name)
+    }
+
+    /// The names of the outputs.
+    #[must_use]
+    pub fn outputs(&self) -> Vec<SyntaxToken> {
+        self.header()
+            .map_or_else(Vec::new, |header| assigned_variables(&header))
+    }
+
+    /// The names of the parameters.
+    pub fn params(&self) -> impl Iterator<Item = SyntaxToken> {
+        let signature = self
+            .signature()
+            .filter(|signature| signature.kind() == SyntaxConstruct::CallExpr.into());
+        let params = signature
+            .into_iter()
+            .flat_map(|call| call.children().skip(1));
+        params.filter_map(|param| param_name(&param))
+    }
+
+    /// The parameters along with their default values and parentheses, as they are written.
+    #[must_use]
+    pub fn params_text(&self) -> String {
+        let (Some(signature), Some(name)) = (self.signature(), self.name()) else {
+            return String::new();
+        };
+        let name_end = trimmed_range(&name).end();
+        let end = trimmed_range(&signature).end();
+        let start = signature.text_range().start();
+        signature.text().to_string()[usize::from(name_end - start)..usize::from(end - start)]
+            .to_owned()
+    }
+
+    pub fn body(&self) -> impl Iterator<Item = Stmt> {
+        let header = self.header();
+        self.0
+            .children()
+            .filter(move |node| Some(node) != header.as_ref())
+            .filter_map(Stmt::cast)
+    }
+}
+
+/// Returns the name of a parameter, which may have a default value.
+fn param_name(param: &SyntaxNode) -> Option<SyntaxToken> {
+    let name = if assignment_operator(param).is_some() {
+        param.first_child()?
+    } else {
+        param.clone()
+    };
+    VariableRef::cast(name)?.name()
+}
+
+/// Returns the variables that an expression assigns to, if it's an assignment. This includes the
+/// ones where only a part is assigned: `x` in `x.a(1) = 2`.
+#[must_use]
+pub fn assigned_variables(expr: &SyntaxNode) -> Vec<SyntaxToken> {
+    fn collect(target: &SyntaxNode, variables: &mut Vec<SyntaxToken>) {
+        if let Some(variable) = VariableRef::cast(target.clone()) {
+            variables.extend(variable.name());
+        } else if target.kind() == SyntaxConstruct::MatrixExpr.into() {
+            for element in target.children() {
+                collect(&element, variables);
+            }
+        } else if let Some(base) = target.first_child() {
+            collect(&base, variables);
+        }
+    }
+
+    let mut variables = Vec::new();
+    if assignment_operator(expr) == Some(TokenKind::Equals)
+        && let Some(target) = expr.first_child()
+    {
+        collect(&target, &mut variables);
+    }
+    variables
+}
+
+/// Returns the node after a keyword, if there is one in the same line.
+fn same_line_node_after(parent: &SyntaxNode, keyword: TokenKind) -> Option<SyntaxNode> {
+    parent
+        .children_with_tokens()
+        .skip_while(|element| element.kind() != keyword.into())
+        .skip(1)
+        .take_while(|element| element.kind() != TokenKind::Newline.into())
+        .find_map(SyntaxElement::into_node)
+}
+
+/// The range of a node without the trivia at its end.
+#[must_use]
+pub fn trimmed_range(node: &SyntaxNode) -> TextRange {
+    let range = node.text_range();
+    let mut token = node.last_token();
+    while let Some(last) = token {
+        if !matches!(last.kind(), SyntaxKind::LexToken(kind) if kind.is_trivia()) {
+            let end = last.text_range().end().max(range.start());
+            return TextRange::new(range.start(), end);
+        }
+        token = last.prev_token();
+    }
+    range
 }
 
 impl IfStmt {
@@ -629,6 +791,12 @@ impl SwitchStmt {
 }
 
 impl TryStmt {
+    /// The variable where the error is stored: `err` in `catch err`.
+    #[must_use]
+    pub fn error_variable(&self) -> Option<SyntaxToken> {
+        VariableRef::cast(same_line_node_after(&self.0, TokenKind::CatchKw)?)?.name()
+    }
+
     pub fn body(&self) -> impl Iterator<Item = Stmt> {
         self.0.children().filter_map(Stmt::cast)
     }

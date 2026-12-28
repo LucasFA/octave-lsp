@@ -118,9 +118,7 @@ fn class_def(p: &mut Parser) -> CompletedMarker {
     let m = p.start();
     p.bump(); // classdef
 
-    if p.at(TokenKind::LParen) {
-        expr::arguments(p, TokenKind::RParen);
-    }
+    class_attributes(p);
     if p.at_line_end() {
         p.expect(TokenKind::Identifier);
     } else {
@@ -157,12 +155,18 @@ fn class_def(p: &mut Parser) -> CompletedMarker {
     m.complete(p, SyntaxConstruct::ClassDef.into())
 }
 
+fn class_attributes(p: &mut Parser) {
+    if p.at(TokenKind::LParen) && !p.at_line_end() {
+        let m = p.start();
+        expr::arguments(p, TokenKind::RParen);
+        m.complete(p, SyntaxConstruct::ClassAttributes.into());
+    }
+}
+
 fn class_block(p: &mut Parser, end: TokenKind) {
     let m = p.start();
     p.bump();
-    if p.at(TokenKind::LParen) && !p.at_line_end() {
-        expr::arguments(p, TokenKind::RParen);
-    }
+    class_attributes(p);
     block(p);
     close(p, end);
     m.complete(p, SyntaxConstruct::ClassBlock.into());

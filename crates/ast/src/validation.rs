@@ -1,4 +1,4 @@
-use crate::{Literal, StringLiteral, TypedSyntaxNode, assignment_operator};
+use crate::{FnDef, Literal, StringLiteral, TypedSyntaxNode, assignment_operator, trimmed_range};
 use std::fmt;
 use syntax::{SyntaxConstruct, SyntaxKind, SyntaxNode, TokenKind};
 use text_size::TextRange;
@@ -14,6 +14,12 @@ impl ValidationError {
     #[must_use]
     pub fn range(&self) -> TextRange {
         self.range
+    }
+
+    /// Describes the error, without saying where it is.
+    #[must_use]
+    pub fn message(&self) -> String {
+        self.kind.to_string()
     }
 }
 
@@ -93,7 +99,7 @@ pub fn validate(node: &SyntaxNode) -> Vec<ValidationError> {
                 }
             }
             SyntaxConstruct::FnDef => {
-                if let Some(header) = node.first_child()
+                if let Some(header) = FnDef::cast(node).and_then(|function| function.header())
                     && !is_valid_header(&header)
                 {
                     report(ValidationErrorKind::InvalidFunctionHeader, &header);
@@ -112,20 +118,6 @@ pub fn validate(node: &SyntaxNode) -> Vec<ValidationError> {
     }
 
     errors
-}
-
-/// The range of a node without the trivia at its end.
-fn trimmed_range(node: &SyntaxNode) -> TextRange {
-    let range = node.text_range();
-    let mut token = node.last_token();
-    while let Some(last) = token {
-        if !matches!(last.kind(), SyntaxKind::LexToken(kind) if kind.is_trivia()) {
-            let end = last.text_range().end().max(range.start());
-            return TextRange::new(range.start(), end);
-        }
-        token = last.prev_token();
-    }
-    range
 }
 
 /// Returns the part of the left side of an assignment that can't be assigned to, if any.

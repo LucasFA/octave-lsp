@@ -113,6 +113,8 @@ pub enum SyntaxConstruct {
     ClassDef,
     /// `properties`, `methods`, `events` or `enumeration`, inside a class
     ClassBlock,
+    /// `(Constant, Access = private)`
+    ClassAttributes,
     /// `method@superclass`
     SuperclassRef,
 }

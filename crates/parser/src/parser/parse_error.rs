@@ -37,34 +37,38 @@ pub struct ParseError {
     pub range: TextRange,
 }
 
+impl ParseError {
+    /// Describes the error, without saying where it is.
+    #[must_use]
+    pub fn message(&self) -> String {
+        let mut message = String::from("expected");
+        let last = self.expected.len().saturating_sub(1);
+        for (idx, expected) in self.expected.iter().enumerate() {
+            let separator = match idx {
+                0 => " ",
+                _ if idx == last => " or ",
+                _ => ", ",
+            };
+            message += separator;
+            message += &expected.to_string();
+        }
+        if let Some(found) = self.found {
+            message += ", but found ";
+            message += &found.to_string();
+        }
+        message
+    }
+}
+
 impl fmt::Display for ParseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "error at {}..{}: expected",
+            "error at {}..{}: {}",
             u32::from(self.range.start()),
             u32::from(self.range.end()),
-        )?;
-
-        let num_expected = self.expected.len();
-        let is_first = |idx| idx == 0;
-        let is_last = |idx| idx == num_expected - 1;
-
-        for (idx, expected_kind) in self.expected.iter().enumerate() {
-            if is_first(idx) {
-                write!(f, " {expected_kind}")?;
-            } else if is_last(idx) {
-                write!(f, " or {expected_kind}")?;
-            } else {
-                write!(f, ", {expected_kind}")?;
-            }
-        }
-
-        if let Some(found) = self.found {
-            write!(f, ", but found {found}")?;
-        }
-
-        Ok(())
+            self.message(),
+        )
     }
 }
 

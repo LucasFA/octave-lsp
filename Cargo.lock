@@ -286,11 +286,15 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "ast",
+ "expect-test",
  "hir",
  "lsp-server",
  "lsp-types",
  "parser",
+ "serde",
  "serde_json",
+ "syntax",
+ "text-size",
 ]
 
 [[package]]

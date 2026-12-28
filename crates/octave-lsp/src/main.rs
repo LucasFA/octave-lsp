@@ -6,8 +6,12 @@
 #![warn(missing_docs)]
 #![warn(clippy::pedantic)]
 
+mod definition;
+mod files;
+mod position;
 mod repl;
 mod server;
+mod symbols;
 
 fn main() -> anyhow::Result<()> {
     let is_repl = std::env::args().any(|a| a == "--repl");
