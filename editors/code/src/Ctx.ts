@@ -7,7 +7,7 @@ import * as lang_client from "vscode-languageclient/node";
 function getPlatformTarget(): string {
     const arch = process.arch === "arm64" ? "aarch64" : "x86_64";
     switch (process.platform) {
-        case "linux": return `${arch}-unknown-linux-gnu`;
+        case "linux": return `${arch}-unknown-linux-musl`;
         case "darwin": return `${arch}-apple-darwin`;
         case "win32": return `${arch}-pc-windows-msvc`;
         default: throw new Error(`Unsupported platform: ${process.platform}`);

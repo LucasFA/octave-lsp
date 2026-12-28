@@ -25,12 +25,14 @@
         "vscode": "^1.85.0"
     },
     "scripts": {
-        "build": "tsc -p .",
-        "watch": "tsc -watch -p .",
+        "vscode:prepublish": "npm run typecheck && npm run build",
+        "build": "esbuild src/extension.ts --bundle --platform=node --format=cjs --external:vscode --sourcemap --outfile=out/extension.js",
+        "watch": "npm run build -- --watch",
         "typecheck": "tsc --noEmit",
         "lint": "eslint src/",
-        "package": "vsce package",
-        "publish": "vsce publish"
+        "test": "node test/run.mjs",
+        "package": "vsce package --no-dependencies",
+        "publish": "vsce publish --no-dependencies"
     },
     "dependencies": {
         "vscode-languageclient": "^9.0.1"
@@ -38,7 +40,9 @@
     "devDependencies": {
         "@types/node": "^20.0.0",
         "@types/vscode": "^1.85.0",
+        "@vscode/test-electron": "^3.1.0",
         "@vscode/vsce": "^3.0.0",
+        "esbuild": "^0.28.2",
         "eslint": "^9.0.0",
         "typescript": "^5.5.0",
         "typescript-eslint": "^8.0.0"
