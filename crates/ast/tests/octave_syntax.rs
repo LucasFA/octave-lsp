@@ -49,6 +49,7 @@ fn strings() {
         "x = 'a''b';",
         r#"printf ("50%% of %d\n", 3); # comment"#,
         "x = 'é';",
+        "x = \"a\\\nb\";",
     ]);
     check_invalid(&["x = \"abc", "x = 'abc", "x = 'abc\ny = 1;"]);
 }
@@ -113,6 +114,9 @@ fn matrices() {
         "x = {@(x) x +1, 2};",
         "x = [a']; y = [a ']'];",
         "x = [a, b](1)';",
+        "x = [a - b, a -b, a-b];",
+        "x = [a .b];",
+        "x = [a, 'b' ; \"c\"'];",
         "x = {:}; x = [:, 1];",
         "x = {{1}{2}};",
         "x = ['a'(1)];",
@@ -139,6 +143,11 @@ fn calls_and_indexing() {
         "x = a.b'.c;",
         "x = (a\n+ b);",
         "a.if = 3;",
+        "x = a(:)(1:end-1);",
+        "x = y.(\"a b\");",
+        "x = a';b = c';",
+        "a ' b '",
+        "x(1) -1\nx -1",
     ]);
     check_invalid(&["f(1; 2);", "f(1,)", "f(a, , b);", "x = 1:end;", "f(1"]);
 }
@@ -149,6 +158,7 @@ fn function_handles() {
         "x = @sin;  y = @(varargin) 1; z = @() disp (\"a\");",
         "x = @(varargin) numel (varargin){:};",
         "cellfun (@(x) x.^2 + 1, c);",
+        "x = ?foo;",
     ]);
     check_invalid(&["f = @();", "f = @;"]);
 }
@@ -192,6 +202,8 @@ fn control_flow() {
         "try, x; catch err, y; end",
         "try\n x;\ncatch err\n y;\nend_try_catch",
         "unwind_protect x; unwind_protect_cleanup y; end",
+        "spmd\n x = 1;\nend",
+        "spmd, x; endspmd",
     ]);
     check_invalid(&[
         "if x",

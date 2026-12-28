@@ -55,6 +55,9 @@ pub enum Stmt {
     Break,
     Continue,
     Return,
+    Spmd {
+        body: Vec<Stmt>,
+    },
     Expr(Expr),
 }
 
@@ -119,6 +122,10 @@ pub enum Expr {
     Command {
         name: SmolStr,
         args: Vec<SmolStr>,
+    },
+    /// `?class`
+    MetaclassQuery {
+        name: SmolStr,
     },
     /// `method@superclass`
     SuperclassRef {

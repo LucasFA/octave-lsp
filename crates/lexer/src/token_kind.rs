@@ -95,6 +95,10 @@ pub enum TokenKind {
     EndParForKw,
     #[token("parfor")]
     ParForKw,
+    #[token("spmd")]
+    SpmdKw,
+    #[token("endspmd")]
+    EndSpmdKw,
     #[token("return")]
     ReturnKw,
     #[token("global")]
@@ -158,6 +162,8 @@ pub enum TokenKind {
     Tilde,
     #[token("@")]
     At,
+    #[token("?")]
+    Question,
     #[token("&&")]
     And,
     #[token("||")]
@@ -291,6 +297,7 @@ impl fmt::Display for TokenKind {
             Self::Tilde => "'~'",
             Self::TildeEquals => "'~='",
             Self::At => "'@'",
+            Self::Question => "'?'",
             Self::PlusEquals => "'+='",
             Self::MinusEquals => "'-='",
             Self::AsteriskEquals => "'*='",
@@ -354,6 +361,8 @@ impl fmt::Display for TokenKind {
             Self::EndTryKw => "'end_try_catch'",
             Self::EndParForKw => "'endparfor'",
             Self::ParForKw => "'parfor'",
+            Self::SpmdKw => "'spmd'",
+            Self::EndSpmdKw => "'endspmd'",
             Self::ReturnKw => "'return'",
             Self::GlobalKw => "'global'",
             Self::PersistentKw => "'persistent'",
@@ -718,7 +727,7 @@ mod tests {
     }
 
     // Test with full coverage. An error here would be hard to debug
-    fn to_kw_or_not_to_kw() -> ([TokenKind; 36], [TokenKind; 60]) {
+    fn to_kw_or_not_to_kw() -> ([TokenKind; 38], [TokenKind; 61]) {
         use crate::TokenKind::*;
         let keywords = [
             FnKw,
@@ -747,6 +756,8 @@ mod tests {
             EndTryKw,
             EndParForKw,
             ParForKw,
+            SpmdKw,
+            EndSpmdKw,
             ReturnKw,
             GlobalKw,
             PersistentKw,
@@ -781,6 +792,7 @@ mod tests {
             TildeEquals,
             Tilde,
             At,
+            Question,
             And,
             Or,
             EqualsEquals,

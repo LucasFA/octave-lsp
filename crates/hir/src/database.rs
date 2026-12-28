@@ -63,6 +63,9 @@ impl Database {
                 is_persistent: ast.is_persistent(),
                 variables: ast.variables().filter_map(|s| self.lower_stmt(s)).collect(),
             },
+            ast::Stmt::SpmdStmt(ast) => Stmt::Spmd {
+                body: ast.body().filter_map(|s| self.lower_stmt(s)).collect(),
+            },
             ast::Stmt::ReturnStmt(_) => Stmt::Return,
             ast::Stmt::ClassDef(ast) => Stmt::ClassDef {
                 body: ast
@@ -121,6 +124,9 @@ impl Database {
                 ast::Expr::CommandExpr(ast) => Expr::Command {
                     name: ast.name().unwrap_or_default().into(),
                     args: ast.args().map(Into::into).collect(),
+                },
+                ast::Expr::MetaclassQuery(ast) => Expr::MetaclassQuery {
+                    name: ast.name().into(),
                 },
                 ast::Expr::SuperclassRef(ast) => Expr::SuperclassRef {
                     expr: self.alloc_expr(ast.expr()),

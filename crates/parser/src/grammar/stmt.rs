@@ -39,6 +39,7 @@ fn at_block_end(p: &mut Parser) -> bool {
                 | TokenKind::EndSwitchKw
                 | TokenKind::EndTryKw
                 | TokenKind::EndUnwindProtectKw
+                | TokenKind::EndSpmdKw
                 | TokenKind::ElseKw
                 | TokenKind::ElseIfKw
                 | TokenKind::CaseKw
@@ -73,6 +74,7 @@ fn stmt(p: &mut Parser) {
             Some(TokenKind::SwitchKw) => switch_stmt(p),
             Some(TokenKind::TryKw) => try_catch_stmt(p),
             Some(TokenKind::UnwindProtectKw) => unwind_protect_stmt(p),
+            Some(TokenKind::SpmdKw) => spmd_stmt(p),
             Some(TokenKind::BreakKw) => keyword_stmt(p, SyntaxConstruct::BreakStmt),
             Some(TokenKind::ContinueKw) => keyword_stmt(p, SyntaxConstruct::ContinueStmt),
             Some(TokenKind::ReturnKw) => keyword_stmt(p, SyntaxConstruct::ReturnStmt),
@@ -271,6 +273,16 @@ fn unwind_protect_stmt(p: &mut Parser) -> CompletedMarker {
     close(p, TokenKind::EndUnwindProtectKw);
 
     m.complete(p, SyntaxConstruct::UnwindProtectStmt.into())
+}
+
+/// Parses a block to run in parallel, which Octave runs sequentially.
+fn spmd_stmt(p: &mut Parser) -> CompletedMarker {
+    let m = p.start();
+    p.bump(); // spmd
+    block(p);
+    close(p, TokenKind::EndSpmdKw);
+
+    m.complete(p, SyntaxConstruct::SpmdStmt.into())
 }
 
 /// Parses `global` or `persistent`, followed by names that may have an initial value.

@@ -37,10 +37,7 @@ export default class Ctx implements vscode.Disposable {
 
         const serverOptions: lang_client.ServerOptions = {
             run: { command: serverPath },
-            debug: {
-                command: serverPath,
-                args: ["--repl"],
-            },
+            debug: { command: serverPath },
         };
 
         const clientOptions: lang_client.LanguageClientOptions = {

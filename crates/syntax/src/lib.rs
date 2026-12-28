@@ -88,6 +88,7 @@ pub enum SyntaxConstruct {
     UnwindProtectStmt,
     DoUntilStmt,
     ReturnStmt,
+    SpmdStmt,
     /// `global` or `persistent`
     DeclStmt,
     /// Command syntax, as in `hold on`
@@ -104,6 +105,8 @@ pub enum SyntaxConstruct {
     ParamList,
     /// `@sin`
     FnHandle,
+    /// `?class`
+    MetaclassQuery,
     /// `:` as an index
     MagicColon,
     /// `end` as an index

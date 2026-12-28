@@ -116,6 +116,7 @@ impl<'t, 'input> Source<'t, 'input> {
             TokenKind::SwitchKw,
             TokenKind::TryKw,
             TokenKind::UnwindProtectKw,
+            TokenKind::SpmdKw,
         ]);
         let ends = count(&[
             TokenKind::EndKw,
@@ -126,6 +127,7 @@ impl<'t, 'input> Source<'t, 'input> {
             TokenKind::EndSwitchKw,
             TokenKind::EndTryKw,
             TokenKind::EndUnwindProtectKw,
+            TokenKind::EndSpmdKw,
         ]);
         count(&[TokenKind::EndFnKw, TokenKind::ClassdefKw]) > 0 || (functions > 0 && ends > blocks)
     }

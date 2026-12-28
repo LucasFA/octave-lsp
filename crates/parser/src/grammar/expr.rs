@@ -266,6 +266,12 @@ fn lhs(p: &mut Parser, minimum_binding_power: u8) -> Option<CompletedMarker> {
         }
         Some(TokenKind::LBrace) => matrix_expr(p, TokenKind::RBrace, SyntaxConstruct::CellExpr),
         Some(TokenKind::At) => function_handle(p),
+        Some(TokenKind::Question) => {
+            let m = p.start();
+            p.bump();
+            dotted_name(p);
+            m.complete(p, SyntaxConstruct::MetaclassQuery.into())
+        }
         _ => {
             p.error();
             return None;

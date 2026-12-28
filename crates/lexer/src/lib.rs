@@ -214,6 +214,7 @@ impl<'a> Lexer<'a> {
                 | TokenKind::ElseKw
                 | TokenKind::DoKw
                 | TokenKind::TryKw
+                | TokenKind::SpmdKw
                 | TokenKind::OtherwiseKw
                 | TokenKind::UnwindProtectKw
                 | TokenKind::UnwindProtectCleanupKw => state = State::StatementStart,

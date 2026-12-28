@@ -63,6 +63,8 @@ impl_typed_syntax_node!(UnwindProtectStmt);
 impl_typed_syntax_node!(StringLiteral);
 impl_typed_syntax_node!(DoUntilStmt);
 impl_typed_syntax_node!(ReturnStmt);
+impl_typed_syntax_node!(SpmdStmt);
+impl_typed_syntax_node!(MetaclassQuery);
 impl_typed_syntax_node!(DeclStmt);
 impl_typed_syntax_node!(CommandExpr);
 impl_typed_syntax_node!(CellExpr);
@@ -201,6 +203,7 @@ impl Expr {
                 SyntaxConstruct::FieldExpr => Self::FieldExpr(FieldExpr(node)),
                 SyntaxConstruct::AnonFn => Self::AnonFn(AnonFn(node)),
                 SyntaxConstruct::FnHandle => Self::FnHandle(FnHandle(node)),
+                SyntaxConstruct::MetaclassQuery => Self::MetaclassQuery(MetaclassQuery(node)),
                 SyntaxConstruct::MagicColon => Self::MagicColon(MagicColon(node)),
                 SyntaxConstruct::MagicEnd => Self::MagicEnd(MagicEnd(node)),
                 SyntaxConstruct::Placeholder => Self::Placeholder(Placeholder(node)),
@@ -219,6 +222,7 @@ impl Expr {
                 | SyntaxConstruct::UnwindProtectStmt
                 | SyntaxConstruct::DoUntilStmt
                 | SyntaxConstruct::ReturnStmt
+                | SyntaxConstruct::SpmdStmt
                 | SyntaxConstruct::DeclStmt
                 | SyntaxConstruct::ParamList
                 | SyntaxConstruct::ClassDef
@@ -583,6 +587,20 @@ impl SuperclassRef {
     }
 }
 
+impl SpmdStmt {
+    pub fn body(&self) -> impl Iterator<Item = Stmt> {
+        self.0.children().filter_map(Stmt::cast)
+    }
+}
+
+impl MetaclassQuery {
+    /// The name of the class, which may include packages.
+    #[must_use]
+    pub fn name(&self) -> String {
+        texts(&self.0, &[TokenKind::Identifier, TokenKind::Dot]).collect()
+    }
+}
+
 impl DoUntilStmt {
     pub fn body(&self) -> impl Iterator<Item = Stmt> {
         self.children_around_until(true).filter_map(Stmt::cast)
@@ -840,6 +858,7 @@ pub enum Stmt {
     UnwindProtectStmt(UnwindProtectStmt),
     DoUntilStmt(DoUntilStmt),
     ReturnStmt(ReturnStmt),
+    SpmdStmt(SpmdStmt),
     DeclStmt(DeclStmt),
     ClassDef(ClassDef),
     Expr(Expr),
@@ -880,6 +899,9 @@ impl Stmt {
             SyntaxKind::SyntaxConstruct(SyntaxConstruct::DeclStmt) => {
                 Self::DeclStmt(DeclStmt(node))
             }
+            SyntaxKind::SyntaxConstruct(SyntaxConstruct::SpmdStmt) => {
+                Self::SpmdStmt(SpmdStmt(node))
+            }
             SyntaxKind::SyntaxConstruct(SyntaxConstruct::ClassDef) => {
                 Self::ClassDef(ClassDef(node))
             }
@@ -906,6 +928,7 @@ pub enum Expr {
     FieldExpr(FieldExpr),
     AnonFn(AnonFn),
     FnHandle(FnHandle),
+    MetaclassQuery(MetaclassQuery),
     MagicColon(MagicColon),
     MagicEnd(MagicEnd),
     Placeholder(Placeholder),

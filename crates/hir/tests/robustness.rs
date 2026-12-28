@@ -81,6 +81,8 @@ fn random_tokens() {
         "return",
         "break",
         "parfor",
+        "spmd",
+        "?",
     ];
 
     let mut state = 1_u64;
