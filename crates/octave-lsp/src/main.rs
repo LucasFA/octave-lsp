@@ -6,8 +6,16 @@
 #![warn(missing_docs)]
 #![warn(clippy::pedantic)]
 
+mod completion;
+mod definition;
+mod files;
+mod hover;
+mod manual;
+mod position;
 mod repl;
 mod server;
+mod signature;
+mod symbols;
 
 fn main() -> anyhow::Result<()> {
     let is_repl = std::env::args().any(|a| a == "--repl");

@@ -1,0 +1,9 @@
+{
+    "name": "octave-lsp-test-runner",
+    "publisher": "LucasFA",
+    "version": "0.0.0",
+    "private": true,
+    "engines": {
+        "vscode": "^1.85.0"
+    }
+}

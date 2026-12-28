@@ -1,0 +1,71 @@
+name: VS Code extension
+
+on:
+  push:
+    branches: [ "master" ]
+  pull_request:
+    branches: [ "master" ]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  package:
+    name: ${{ matrix.vscode }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        # Only what the runner can execute is tested
+        include:
+          - { vscode: linux-x64, rust: x86_64-unknown-linux-musl, os: ubuntu-latest, test: true }
+          - { vscode: linux-arm64, rust: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm, test: true }
+          - { vscode: darwin-x64, rust: x86_64-apple-darwin, os: macos-latest, test: false }
+          - { vscode: darwin-arm64, rust: aarch64-apple-darwin, os: macos-latest, test: true }
+          - { vscode: win32-x64, rust: x86_64-pc-windows-msvc, os: windows-latest, test: true }
+          - { vscode: win32-arm64, rust: aarch64-pc-windows-msvc, os: windows-latest, test: false }
+
+    runs-on: ${{ matrix.os }}
+
+    defaults:
+      run:
+        shell: bash
+        working-directory: editors/code
+
+    steps:
+    - uses: actions/checkout@v6
+    - uses: actions/setup-node@v6
+      with:
+        node-version: 22
+        cache: npm
+        cache-dependency-path: editors/code/package-lock.json
+
+    - name: Build the server
+      run: |
+        rustup target add ${{ matrix.rust }}
+        cargo build --release --locked -p octave-lsp --target ${{ matrix.rust }}
+        # The extension uses the same directory on Linux regardless of the libc
+        target=${{ matrix.rust }}
+        directory=server/${target/musl/gnu}
+        mkdir -p "$directory"
+        cp ../../target/$target/release/octave-lsp${{ runner.os == 'Windows' && '.exe' || '' }} "$directory"
+    - name: Test the server
+      if: matrix.test
+      run: cargo test --release --locked --workspace --target ${{ matrix.rust }}
+
+    - run: npm ci
+    - run: npm run lint
+    - name: Package the extension
+      run: npm run package -- --skip-license --target ${{ matrix.vscode }} --out octave-lsp-${{ matrix.vscode }}.vsix
+    - name: Test the extension in VS Code
+      if: matrix.test
+      run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} npm test -- octave-lsp-${{ matrix.vscode }}.vsix
+
+    - uses: actions/upload-artifact@v6
+      with:
+        name: octave-lsp-${{ matrix.vscode }}
+        path: editors/code/octave-lsp-${{ matrix.vscode }}.vsix
+        if-no-files-found: error

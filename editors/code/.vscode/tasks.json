@@ -5,11 +5,9 @@
             "type": "npm",
             "script": "build",
             "group": "build",
-            "problemMatcher": [
-                "$tsc"
-            ],
+            "problemMatcher": [],
             "label": "npm: build",
-            "detail": "tsc -p ."
+            "detail": "esbuild"
         }
     ]
 }

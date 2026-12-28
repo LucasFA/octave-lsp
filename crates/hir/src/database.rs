@@ -1,4 +1,4 @@
-use crate::{BinaryOp, Expr, Stmt, TransposeOp, UnaryOp};
+use crate::{BinaryOp, Expr, ExprIdx, Stmt, TransposeOp, UnaryOp};
 use la_arena::Arena;
 use syntax::{SyntaxKind, TokenKind};
 
@@ -51,6 +51,29 @@ impl Database {
                     body: ast.body().filter_map(|s| self.lower_stmt(s)).collect(),
                 }
             }
+            ast::Stmt::DoUntilStmt(ast) => {
+                let body = ast.body().filter_map(|s| self.lower_stmt(s)).collect();
+                let condition = self.lower_expr(ast.condition());
+                Stmt::DoUntil {
+                    body,
+                    condition: self.exprs.alloc(condition),
+                }
+            }
+            ast::Stmt::DeclStmt(ast) => Stmt::Decl {
+                is_persistent: ast.is_persistent(),
+                variables: ast.variables().filter_map(|s| self.lower_stmt(s)).collect(),
+            },
+            ast::Stmt::SpmdStmt(ast) => Stmt::Spmd {
+                body: ast.body().filter_map(|s| self.lower_stmt(s)).collect(),
+            },
+            ast::Stmt::ReturnStmt(_) => Stmt::Return,
+            ast::Stmt::ClassDef(ast) => Stmt::ClassDef {
+                body: ast
+                    .blocks()
+                    .flat_map(|block| block.body().collect::<Vec<_>>())
+                    .filter_map(|s| self.lower_stmt(s))
+                    .collect(),
+            },
             ast::Stmt::Expr(ast) => Stmt::Expr(self.lower_expr(Some(ast))),
         };
 
@@ -71,10 +94,60 @@ impl Database {
                 ast::Expr::StringLiteral(ast) => Expr::String {
                     value: ast.value().into(),
                 },
+                ast::Expr::CellExpr(ast) => Expr::Cell {
+                    elements: self.alloc_exprs(ast.elements()),
+                },
+                ast::Expr::CellIndexExpr(ast) => Expr::CellIndex {
+                    cell: self.alloc_expr(ast.cell()),
+                    args: self.alloc_exprs(ast.args()),
+                },
+                ast::Expr::FieldExpr(ast) => {
+                    let base = self.alloc_expr(ast.base());
+                    match ast.name() {
+                        Some(name) => Expr::Field {
+                            base,
+                            name: name.into(),
+                        },
+                        None => Expr::DynamicField {
+                            base,
+                            name: self.alloc_expr(ast.dynamic_name()),
+                        },
+                    }
+                }
+                ast::Expr::AnonFn(ast) => Expr::AnonFn {
+                    params: self.alloc_exprs(ast.params()),
+                    body: self.alloc_expr(ast.body()),
+                },
+                ast::Expr::FnHandle(ast) => Expr::FnHandle {
+                    name: ast.name().into(),
+                },
+                ast::Expr::CommandExpr(ast) => Expr::Command {
+                    name: ast.name().unwrap_or_default().into(),
+                    args: ast.args().map(Into::into).collect(),
+                },
+                ast::Expr::MetaclassQuery(ast) => Expr::MetaclassQuery {
+                    name: ast.name().into(),
+                },
+                ast::Expr::SuperclassRef(ast) => Expr::SuperclassRef {
+                    expr: self.alloc_expr(ast.expr()),
+                    superclass: ast.superclass().into(),
+                },
+                ast::Expr::MagicColon(_) => Expr::MagicColon,
+                ast::Expr::MagicEnd(_) => Expr::MagicEnd,
+                ast::Expr::Placeholder(_) => Expr::Placeholder,
             }
         } else {
             Expr::Missing
         }
+    }
+
+    fn alloc_expr(&mut self, ast: Option<ast::Expr>) -> ExprIdx {
+        let expr = self.lower_expr(ast);
+        self.exprs.alloc(expr)
+    }
+
+    fn alloc_exprs(&mut self, asts: impl Iterator<Item = ast::Expr>) -> Vec<ExprIdx> {
+        asts.map(|ast| self.alloc_expr(Some(ast))).collect()
     }
 
     fn lower_variable_ref(ast: &ast::VariableRef) -> Expr {
@@ -116,6 +189,8 @@ impl Database {
                     TokenKind::GreaterThanEquals => BinaryOp::GreaterThanEquals,
                     TokenKind::And => BinaryOp::And,
                     TokenKind::Or => BinaryOp::Or,
+                    TokenKind::ElmtAnd => BinaryOp::ElmtAnd,
+                    TokenKind::ElmtOr => BinaryOp::ElmtOr,
                     TokenKind::Equals => BinaryOp::Assign,
                     TokenKind::PlusEquals => BinaryOp::PlusEquals,
                     TokenKind::MinusEquals => BinaryOp::MinusEquals,
@@ -124,6 +199,9 @@ impl Database {
                     TokenKind::ElmtMultEquals => BinaryOp::ElmtMultEquals,
                     TokenKind::ElmtDivEquals => BinaryOp::ElmtDivEquals,
                     TokenKind::ElmtPowEquals => BinaryOp::ElmtPowEquals,
+                    TokenKind::PowEquals => BinaryOp::PowEquals,
+                    TokenKind::OrEquals => BinaryOp::OrEquals,
+                    TokenKind::AndEquals => BinaryOp::AndEquals,
                     _ => unreachable!(),
                 };
                 Expr::Binary {
@@ -145,6 +223,8 @@ impl Database {
             TokenKind::Plus => UnaryOp::Plus,
             TokenKind::Not => UnaryOp::Not,
             TokenKind::Tilde => UnaryOp::Tilde,
+            TokenKind::PlusPlus => UnaryOp::Increment,
+            TokenKind::MinusMinus => UnaryOp::Decrement,
             _ => unreachable!(),
         };
 
@@ -173,15 +253,25 @@ impl Database {
     }
 
     fn lower_postfix(&mut self, ast: &ast::PostfixExpr) -> Expr {
-        let op = match ast.op().unwrap().kind() {
-            SyntaxKind::LexToken(TokenKind::Transpose) => TransposeOp::Normal,
-            SyntaxKind::LexToken(TokenKind::ElmtTranspose) => TransposeOp::Elmt,
+        let expr = self.alloc_expr(ast.expr());
+        match ast.op().unwrap().kind() {
+            SyntaxKind::LexToken(TokenKind::Transpose) => Expr::Transpose {
+                op: TransposeOp::Normal,
+                expr,
+            },
+            SyntaxKind::LexToken(TokenKind::ElmtTranspose) => Expr::Transpose {
+                op: TransposeOp::Elmt,
+                expr,
+            },
+            SyntaxKind::LexToken(TokenKind::PlusPlus) => Expr::Unary {
+                op: UnaryOp::Increment,
+                expr,
+            },
+            SyntaxKind::LexToken(TokenKind::MinusMinus) => Expr::Unary {
+                op: UnaryOp::Decrement,
+                expr,
+            },
             _ => unreachable!(),
-        };
-        let expr = self.lower_expr(ast.expr());
-        Expr::Transpose {
-            op,
-            expr: self.exprs.alloc(expr),
         }
     }
 }
@@ -190,6 +280,7 @@ impl Database {
 mod tests {
     use super::*;
     use ast::TypedSyntaxNode;
+    use expect_test::expect;
 
     fn parse(input: &str) -> ast::Root {
         ast::Root::cast(parser::parse(input).syntax()).unwrap()
@@ -559,6 +650,120 @@ mod tests {
                 value: "it's".into(),
             },
             Database::default(),
+        );
+    }
+
+    /// Lowers a single expression and shows it along with the ones it's made of.
+    fn check_debug(input: &str, expected: &expect_test::Expect) {
+        let mut database = Database::default();
+        let ast = parse(input).stmts().next().unwrap();
+        let hir = database.lower_stmt(ast);
+        let exprs: Vec<_> = database.exprs.values().collect();
+        expected.assert_eq(&format!("{hir:?} {exprs:?}"));
+    }
+
+    #[test]
+    fn lower_field() {
+        check_debug(
+            "s.a",
+            &expect![[
+                r#"Some(Expr(Field { base: Idx::<Expr>(0), name: "a" })) [VariableRef { var: "s" }]"#
+            ]],
+        );
+        check_debug(
+            "s.(a)",
+            &expect![[
+                r#"Some(Expr(DynamicField { base: Idx::<Expr>(0), name: Idx::<Expr>(1) })) [VariableRef { var: "s" }, VariableRef { var: "a" }]"#
+            ]],
+        );
+    }
+
+    #[test]
+    fn lower_cells() {
+        check_debug(
+            "{1}",
+            &expect!["Some(Expr(Cell { elements: [Idx::<Expr>(0)] })) [Literal { n: Some(1) }]"],
+        );
+        check_debug(
+            "c{1}",
+            &expect![[
+                r#"Some(Expr(CellIndex { cell: Idx::<Expr>(0), args: [Idx::<Expr>(1)] })) [VariableRef { var: "c" }, Literal { n: Some(1) }]"#
+            ]],
+        );
+    }
+
+    #[test]
+    fn lower_function_handles() {
+        check_debug(
+            "@sin",
+            &expect![[r#"Some(Expr(FnHandle { name: "sin" })) []"#]],
+        );
+        check_debug(
+            "@(x) x",
+            &expect![[
+                r#"Some(Expr(AnonFn { params: [Idx::<Expr>(0)], body: Idx::<Expr>(1) })) [VariableRef { var: "x" }, VariableRef { var: "x" }]"#
+            ]],
+        );
+    }
+
+    #[test]
+    fn lower_magic_indices() {
+        check_debug(
+            "x(:, end)",
+            &expect![[
+                r#"Some(Expr(Call { func: Idx::<Expr>(0), args: [Idx::<Expr>(1), Idx::<Expr>(2)] })) [VariableRef { var: "x" }, MagicColon, MagicEnd]"#
+            ]],
+        );
+    }
+
+    #[test]
+    fn lower_increment() {
+        check_debug(
+            "x++",
+            &expect![[
+                r#"Some(Expr(Unary { op: Increment, expr: Idx::<Expr>(0) })) [VariableRef { var: "x" }]"#
+            ]],
+        );
+        check_debug(
+            "--x",
+            &expect![[
+                r#"Some(Expr(Unary { op: Decrement, expr: Idx::<Expr>(0) })) [VariableRef { var: "x" }]"#
+            ]],
+        );
+    }
+
+    #[test]
+    fn lower_command() {
+        check_debug(
+            "hold on",
+            &expect![[r#"Some(Expr(Command { name: "hold", args: ["on"] })) []"#]],
+        );
+    }
+
+    #[test]
+    fn lower_elementwise_logic() {
+        check_debug(
+            "a | b",
+            &expect![[
+                r#"Some(Expr(Binary { op: ElmtOr, lhs: Idx::<Expr>(0), rhs: Idx::<Expr>(1) })) [VariableRef { var: "a" }, VariableRef { var: "b" }]"#
+            ]],
+        );
+    }
+
+    #[test]
+    fn lower_other_statements() {
+        check_debug("return", &expect!["Some(Return) []"]);
+        check_debug(
+            "do x; until y",
+            &expect![[
+                r#"Some(DoUntil { body: [Expr(VariableRef { var: "x" })], condition: Idx::<Expr>(0) }) [VariableRef { var: "y" }]"#
+            ]],
+        );
+        check_debug(
+            "global a",
+            &expect![[
+                r#"Some(Decl { is_persistent: false, variables: [Expr(VariableRef { var: "a" })] }) []"#
+            ]],
         );
     }
 }

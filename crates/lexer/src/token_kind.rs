@@ -20,18 +20,17 @@ use strum_macros::EnumCount;
     EnumCount,
 )]
 #[cfg_attr(test, derive(strum_macros::EnumIter))]
-// #[logos(subpattern close_block_comment = r##"(#|%)\}"##)]
-// #[logos(subpattern open_block_comment = r##"(#|%)\{"##)]
 #[repr(u8)]
 pub enum TokenKind {
-    // This would be ideal for block comments, but logos doesn't support non-greedy regexes
-    // #[regex(r##"(#|%)\{\s*\n(.|\n)*?(#|%)\}"##)]
-    // Maybe we can use callbacks?
-    // The current solution matches a bit more than it should, but it actually allows us to parse better
-    // It also matches block comments that end in "#} foobar" (which is a line which should not end it, technically, but is most likely user error)
-    // #[regex(r##"(.*[#%]\{.*\n)((?:[^#%]|[#%][^}])*)([#%]\})"##)] // well this breaks everything
     #[regex("[#%].*")]
     Comment,
+
+    /// A block comment. `Lexer` builds it, because the delimiters nest and must be alone on their line.
+    BlockComment,
+
+    /// `...` and everything after it, up to and including the end of the line.
+    #[regex(r"\.\.\.[^\n]*\n?")]
+    Continuation,
 
     #[token(";")]
     Semicolon,
@@ -92,8 +91,37 @@ pub enum TokenKind {
     CatchKw,
     #[token("end_try_catch")]
     EndTryKw,
+    #[token("endparfor")]
+    EndParForKw,
+    #[token("parfor")]
+    ParForKw,
+    #[token("spmd")]
+    SpmdKw,
+    #[token("endspmd")]
+    EndSpmdKw,
+    #[token("return")]
+    ReturnKw,
+    #[token("global")]
+    GlobalKw,
+    #[token("persistent")]
+    PersistentKw,
+    #[token("classdef")]
+    ClassdefKw,
+    #[token("endclassdef")]
+    EndClassdefKw,
+    #[token("endproperties")]
+    EndPropertiesKw,
+    #[token("endmethods")]
+    EndMethodsKw,
+    #[token("endevents")]
+    EndEventsKw,
+    #[token("endenumeration")]
+    EndEnumerationKw,
     #[token("end")]
     EndKw,
+
+    /// `end` used as an index, as in `x(end)`. Produced by `Lexer`, which tracks the nesting.
+    EndIndex,
 
     // Operators
     #[token("+")]
@@ -113,9 +141,15 @@ pub enum TokenKind {
     #[token(r".\")]
     ElmtLeftDiv,
     #[token("^")]
+    #[token("**")]
     Caret,
     #[token(".^")]
+    #[token(".**")]
     ElmtPow,
+    #[token("++")]
+    PlusPlus,
+    #[token("--")]
+    MinusMinus,
     #[token("'")]
     Transpose,
     #[token(".'")]
@@ -128,10 +162,16 @@ pub enum TokenKind {
     Tilde,
     #[token("@")]
     At,
+    #[token("?")]
+    Question,
     #[token("&&")]
     And,
     #[token("||")]
     Or,
+    #[token("&")]
+    ElmtAnd,
+    #[token("|")]
+    ElmtOr,
     #[token("==")]
     EqualsEquals,
     #[token("!=")]
@@ -162,6 +202,12 @@ pub enum TokenKind {
     ElmtDivEquals,
     #[token(".^=")]
     ElmtPowEquals,
+    #[token("^=")]
+    PowEquals,
+    #[token("|=")]
+    OrEquals,
+    #[token("&=")]
+    AndEquals,
 
     #[token(":")]
     Colon,
@@ -187,16 +233,38 @@ pub enum TokenKind {
     // The name of a variable must be a sequence of letters, digits and underscores, but it may not begin with a digit.
     #[regex("[a-zA-Z_][a-zA-Z0-9_]*")]
     Identifier,
-    // A number is a sequence of digits, possibly containing a decimal point
-    // and an exponent part. Neither a bare dot nor empty patterns match.
-    #[regex(r"\d+(\.\d*)?([eE][+-]?\d+)?|\.\d+([eE][+-]?\d+)?")]
+    /// A decimal, hexadecimal or binary number.
+    /// Logos only matches the start, `Lexer` finds the end, since `1./x` is `1 ./ x`.
+    #[regex(r"\.?[0-9]")]
     Number,
+
+    /// Field access, as in `s.a`.
+    #[token(".")]
+    Dot,
+
+    /// A whole string literal, quotes included. The first character tells which kind it is.
+    /// Logos only matches the opening quote, `Lexer` finds the end.
+    #[token("\"")]
+    String,
+
+    /// One word of a command syntax statement, as in `hold on`. Produced by `Lexer`.
+    CommandArg,
+
+    /// Text that is not valid Octave.
+    Error,
 }
 
 impl TokenKind {
     #[must_use]
     pub fn is_trivia(self) -> bool {
-        matches!(self, Self::Whitespace | Self::Newline | Self::Comment)
+        matches!(
+            self,
+            Self::Whitespace
+                | Self::Newline
+                | Self::Comment
+                | Self::BlockComment
+                | Self::Continuation
+        )
     }
     #[must_use]
     pub fn is_keyword_statement(&self) -> bool {
@@ -208,7 +276,7 @@ impl fmt::Display for TokenKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Whitespace => "whitespace",
-            Self::FnKw => "'fn'",
+            Self::FnKw => "'function'",
             Self::Identifier => "identifier",
             Self::Number => "number",
             Self::Plus => "'+'",
@@ -221,12 +289,15 @@ impl fmt::Display for TokenKind {
             Self::LBrace => "'{'",
             Self::RBrace => "'}'",
             Self::Comment => "comment",
+            Self::BlockComment => "block comment",
+            Self::Continuation => "'...'",
             Self::Semicolon => "';'",
             Self::Colon => "':'",
             Self::Comma => "','",
             Self::Tilde => "'~'",
             Self::TildeEquals => "'~='",
             Self::At => "'@'",
+            Self::Question => "'?'",
             Self::PlusEquals => "'+='",
             Self::MinusEquals => "'-='",
             Self::AsteriskEquals => "'*='",
@@ -243,6 +314,17 @@ impl fmt::Display for TokenKind {
             Self::ElmtLeftDiv => r"'.\'",
             Self::Caret => "'^'",
             Self::ElmtPow => "'.^'",
+            Self::PlusPlus => "'++'",
+            Self::MinusMinus => "'--'",
+            Self::ElmtAnd => "'&'",
+            Self::ElmtOr => "'|'",
+            Self::PowEquals => "'^='",
+            Self::OrEquals => "'|='",
+            Self::AndEquals => "'&='",
+            Self::Dot => "'.'",
+            Self::String => "string",
+            Self::CommandArg => "command argument",
+            Self::Error => "invalid character",
             Self::Transpose => "''",
             Self::ElmtTranspose => "'.''",
             Self::Not => "'!'",
@@ -254,30 +336,43 @@ impl fmt::Display for TokenKind {
             Self::GreaterThan => "'>'",
             Self::LessThanEquals => "'<='",
             Self::GreaterThanEquals => "'>='",
-            Self::EndFnKw
-            | Self::IfKw
-            | Self::ElseIfKw
-            | Self::ElseKw
-            | Self::EndIfKw
-            | Self::SwitchKw
-            | Self::CaseKw
-            | Self::OtherwiseKw
-            | Self::EndSwitchKw
-            | Self::WhileKw
-            | Self::EndWhileKw
-            | Self::DoKw
-            | Self::UntilKw
-            | Self::ForKw
-            | Self::EndForKw
-            | Self::BreakKw
-            | Self::ContinueKw
-            | Self::UnwindProtectKw
-            | Self::UnwindProtectCleanupKw
-            | Self::EndUnwindProtectKw
-            | Self::TryKw
-            | Self::CatchKw
-            | Self::EndTryKw
-            | Self::EndKw => "keyword",
+            Self::EndFnKw => "'endfunction'",
+            Self::IfKw => "'if'",
+            Self::ElseIfKw => "'elseif'",
+            Self::ElseKw => "'else'",
+            Self::EndIfKw => "'endif'",
+            Self::SwitchKw => "'switch'",
+            Self::CaseKw => "'case'",
+            Self::OtherwiseKw => "'otherwise'",
+            Self::EndSwitchKw => "'endswitch'",
+            Self::WhileKw => "'while'",
+            Self::EndWhileKw => "'endwhile'",
+            Self::DoKw => "'do'",
+            Self::UntilKw => "'until'",
+            Self::ForKw => "'for'",
+            Self::EndForKw => "'endfor'",
+            Self::BreakKw => "'break'",
+            Self::ContinueKw => "'continue'",
+            Self::UnwindProtectKw => "'unwind_protect'",
+            Self::UnwindProtectCleanupKw => "'unwind_protect_cleanup'",
+            Self::EndUnwindProtectKw => "'end_unwind_protect'",
+            Self::TryKw => "'try'",
+            Self::CatchKw => "'catch'",
+            Self::EndTryKw => "'end_try_catch'",
+            Self::EndParForKw => "'endparfor'",
+            Self::ParForKw => "'parfor'",
+            Self::SpmdKw => "'spmd'",
+            Self::EndSpmdKw => "'endspmd'",
+            Self::ReturnKw => "'return'",
+            Self::GlobalKw => "'global'",
+            Self::PersistentKw => "'persistent'",
+            Self::ClassdefKw => "'classdef'",
+            Self::EndClassdefKw => "'endclassdef'",
+            Self::EndPropertiesKw => "'endproperties'",
+            Self::EndMethodsKw => "'endmethods'",
+            Self::EndEventsKw => "'endevents'",
+            Self::EndEnumerationKw => "'endenumeration'",
+            Self::EndKw | Self::EndIndex => "'end'",
         })
     }
 }
@@ -361,11 +456,7 @@ mod tests {
 
     #[test]
     fn bare_dot_not_a_number() {
-        let mut lexer = Lexer::new(".");
-        assert!(
-            lexer.next().is_none(),
-            "bare dot should not be a number token"
-        );
+        check(".", TokenKind::Dot);
     }
 
     #[test]
@@ -415,7 +506,8 @@ mod tests {
 
     #[test]
     fn lex_transpose() {
-        check("'", TokenKind::Transpose);
+        let tokens: Vec<_> = Lexer::new("a'").map(|t| t.kind).collect();
+        assert_eq!(tokens, [TokenKind::Identifier, TokenKind::Transpose]);
     }
 
     #[test]
@@ -635,7 +727,7 @@ mod tests {
     }
 
     // Test with full coverage. An error here would be hard to debug
-    fn to_kw_or_not_to_kw() -> ([TokenKind; 25], [TokenKind; 46]) {
+    fn to_kw_or_not_to_kw() -> ([TokenKind; 38], [TokenKind; 61]) {
         use crate::TokenKind::*;
         let keywords = [
             FnKw,
@@ -662,6 +754,19 @@ mod tests {
             TryKw,
             CatchKw,
             EndTryKw,
+            EndParForKw,
+            ParForKw,
+            SpmdKw,
+            EndSpmdKw,
+            ReturnKw,
+            GlobalKw,
+            PersistentKw,
+            ClassdefKw,
+            EndClassdefKw,
+            EndPropertiesKw,
+            EndMethodsKw,
+            EndEventsKw,
+            EndEnumerationKw,
             EndKw,
         ];
 
@@ -687,6 +792,7 @@ mod tests {
             TildeEquals,
             Tilde,
             At,
+            Question,
             And,
             Or,
             EqualsEquals,
@@ -712,6 +818,20 @@ mod tests {
             LBrace,
             RBrace,
             Comment,
+            BlockComment,
+            Continuation,
+            EndIndex,
+            PlusPlus,
+            MinusMinus,
+            ElmtAnd,
+            ElmtOr,
+            PowEquals,
+            OrEquals,
+            AndEquals,
+            Dot,
+            String,
+            CommandArg,
+            Error,
         ];
 
         let u: HashSet<TokenKind> = keywords.into_iter().chain(non_kw.into_iter()).collect();
@@ -748,6 +868,8 @@ mod tests {
                     TokenKind::Whitespace,
                     TokenKind::Newline,
                     TokenKind::Comment,
+                    TokenKind::BlockComment,
+                    TokenKind::Continuation,
                 ]
                 .contains(&val),
             );
