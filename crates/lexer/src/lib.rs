@@ -252,7 +252,10 @@ impl<'a> Lexer<'a> {
 
         match args.chars().next() {
             Some(c) if c.is_ascii_alphanumeric() || c == '_' => true,
-            Some('\'' | '"' | '[' | '{') => !self.seen.contains(word),
+            Some('"') => true,
+            // It can only be a transpose if nothing that a string could contain follows
+            Some('\'') if !args[1..].starts_with([' ', '\t', '\r', '\n', ';', ',']) => true,
+            Some('\'' | '[' | '{') => !self.seen.contains(word),
             Some(c) if OPERATORS.contains(&c) => {
                 let after = args.trim_start_matches(OPERATORS);
                 let operator = &args[..args.len() - after.len()];

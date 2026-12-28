@@ -92,10 +92,8 @@ fn stmt(p: &mut Parser) {
 
 fn at_statement_end(p: &mut Parser) -> bool {
     p.at_line_end()
-        || match p.peek() {
-            Some(TokenKind::Semicolon | TokenKind::Comma) | None => true,
-            Some(kind) => kind.is_keyword_statement(),
-        }
+        || at_block_end(p)
+        || matches!(p.peek(), Some(TokenKind::Semicolon | TokenKind::Comma))
 }
 
 fn fn_def(p: &mut Parser) -> CompletedMarker {
@@ -176,15 +174,13 @@ fn if_stmt(p: &mut Parser) -> CompletedMarker {
     expr::expr(p);
     block(p);
 
-    loop {
-        if p.at(TokenKind::ElseIfKw) {
-            p.bump();
-            expr::expr(p);
-        } else if p.at(TokenKind::ElseKw) {
-            p.bump();
-        } else {
-            break;
-        }
+    while p.at(TokenKind::ElseIfKw) {
+        p.bump();
+        expr::expr(p);
+        block(p);
+    }
+    if p.at(TokenKind::ElseKw) {
+        p.bump();
         block(p);
     }
     close(p, TokenKind::EndIfKw);
@@ -230,15 +226,13 @@ fn switch_stmt(p: &mut Parser) -> CompletedMarker {
     expr::expr(p);
     block(p);
 
-    loop {
-        if p.at(TokenKind::CaseKw) {
-            p.bump();
-            expr::expr(p);
-        } else if p.at(TokenKind::OtherwiseKw) {
-            p.bump();
-        } else {
-            break;
-        }
+    while p.at(TokenKind::CaseKw) {
+        p.bump();
+        expr::expr(p);
+        block(p);
+    }
+    if p.at(TokenKind::OtherwiseKw) {
+        p.bump();
         block(p);
     }
     close(p, TokenKind::EndSwitchKw);

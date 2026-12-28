@@ -113,8 +113,20 @@ fn matrices() {
         "x = {@(x) x +1, 2};",
         "x = [a']; y = [a ']'];",
         "x = [a, b](1)';",
+        "x = {:}; x = [:, 1];",
+        "x = {{1}{2}};",
+        "x = ['a'(1)];",
     ]);
-    check_invalid(&["x = [1 +\n2];", "x = [1,,2];", "x = [1, 2;", "x = [1, 2);"]);
+    check_invalid(&[
+        "x = [1 +\n2];",
+        "x = [1,,2];",
+        "x = [1, 2;",
+        "x = [1, 2);",
+        "x = [\"a\"'b'];",
+        "x = [a'b];",
+        "x = [(1)b];",
+        "x = [[1][2]];",
+    ]);
 }
 
 #[test]
@@ -151,11 +163,13 @@ fn statements() {
         "%{\nabc '(\n%}\nx = 1;",
         "x = 1 + ...\n 2;",
         "hold on; cd ..",
+        "error (\"a\"); error \"b c\"; error 'b c';",
         "global a = 1 b = 2; persistent c;",
     ]);
     check_invalid(&[
         "x = 1 2;",
         "x = 1; y = 2 z = 3;",
+        "x if y, end",
         "x = \ny = 2;",
         "x = )",
         "global )",
@@ -184,6 +198,9 @@ fn control_flow() {
         "if x, y, endwhile",
         "if x, y, end z",
         "if x, y, end end",
+        "if x, else, else, end",
+        "if x, else, y; elseif z, end",
+        "switch x, otherwise, y; case 1, z; end",
         "end",
         "do x; until y z;",
         "else",
@@ -199,8 +216,31 @@ fn functions() {
         "function f\n x;\nfunction g\n if y, z; end\n",
         "function f\n x;\nend\nfunction g\n y;\nend",
         "1;\nfunction f\n x;\nend\nf",
+        "function [] = f (), end",
+        "function [a varargout] = f, end",
+        "f = @(x = 1) x;",
     ]);
-    check_invalid(&["function f\n if x\n y;\nendfunction"]);
+    check_invalid(&[
+        "function f\n if x\n y;\nendfunction",
+        "function f (x.y), end",
+        "function f (1), end",
+        "function f (~ = 1), end",
+        "function f (x += 1), end",
+        "function f (x)', end",
+        "function @f, end",
+        "function !f, end",
+        "function y == f, end",
+        "function r = f = g, end",
+        "function a.b.c (x), end",
+        "function a.b = f, end",
+        "function (a) = f, end",
+        "function [a.b] = f, end",
+        "function [~, b] = f, end",
+        "function [a, b = 1] = f, end",
+        "f = @(1) x;",
+        "f = @(x.y) x;",
+        "f = @([a]) x;",
+    ]);
 }
 
 #[test]

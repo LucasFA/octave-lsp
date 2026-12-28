@@ -143,8 +143,13 @@ fn matrix_expr(p: &mut Parser, close: TokenKind, construct: SyntaxConstruct) -> 
                 }
                 _ => {
                     p.start_line();
-                    expr(p);
+                    argument(p, close);
                     after_comma = false;
+                    if !p.space_before() && !at_separator(p, close) {
+                        p.expecting(TokenKind::Comma);
+                        p.expecting(close);
+                        p.error();
+                    }
                 }
             }
             if p.position() == position {
@@ -159,6 +164,11 @@ fn matrix_expr(p: &mut Parser, close: TokenKind, construct: SyntaxConstruct) -> 
     });
 
     m.complete(p, construct.into())
+}
+
+fn at_separator(p: &mut Parser, close: TokenKind) -> bool {
+    p.peek()
+        .is_none_or(|kind| kind == close || matches!(kind, TokenKind::Comma | TokenKind::Semicolon))
 }
 
 /// Parses comma-separated arguments and the delimiters around them.

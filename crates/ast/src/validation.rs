@@ -21,6 +21,11 @@ impl fmt::Display for ValidationErrorKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NumberLiteralTooLarge => write!(f, "number literal is too large for its type"),
+            Self::InvalidFunctionHeader => write!(
+                f,
+                "invalid function header, expected 'function [outputs] = name (parameters)'"
+            ),
+            Self::InvalidParameter => write!(f, "parameters must be names"),
             Self::UnterminatedString => write!(f, "unterminated string"),
             Self::InvalidAssignmentTarget => write!(f, "can't assign to this expression"),
             Self::MisplacedPlaceholder => write!(
@@ -37,6 +42,8 @@ enum ValidationErrorKind {
     UnterminatedString,
     InvalidAssignmentTarget,
     MisplacedPlaceholder,
+    InvalidFunctionHeader,
+    InvalidParameter,
 }
 
 impl fmt::Display for ValidationError {
@@ -83,6 +90,18 @@ pub fn validate(node: &SyntaxNode) -> Vec<ValidationError> {
                     && let Some(invalid) = invalid_target(&target, operator)
                 {
                     report(ValidationErrorKind::InvalidAssignmentTarget, &invalid);
+                }
+            }
+            SyntaxConstruct::FnDef => {
+                if let Some(header) = node.first_child()
+                    && !is_valid_header(&header)
+                {
+                    report(ValidationErrorKind::InvalidFunctionHeader, &header);
+                }
+            }
+            SyntaxConstruct::ParamList => {
+                for param in node.children().filter(|param| !is_valid_param(param)) {
+                    report(ValidationErrorKind::InvalidParameter, &param);
                 }
             }
             SyntaxConstruct::Placeholder if !is_placeholder_allowed(&node) => {
@@ -132,6 +151,59 @@ fn invalid_target(target: &SyntaxNode, operator: TokenKind) -> Option<SyntaxNode
     }
 }
 
+fn is(node: &SyntaxNode, construct: SyntaxConstruct) -> bool {
+    node.kind() == construct.into()
+}
+
+/// Whether a function header, which is parsed as an expression, has the right form:
+/// `name`, optionally with parameters after it and outputs before it.
+fn is_valid_header(header: &SyntaxNode) -> bool {
+    let mut signature = header.clone();
+    if assignment_operator(header) == Some(TokenKind::Equals) {
+        let mut children = header.children();
+        let (Some(outputs), Some(rhs)) = (children.next(), children.next()) else {
+            return true; // Already reported by the parser
+        };
+        let are_outputs_valid = is(&outputs, SyntaxConstruct::VariableRef)
+            || is(&outputs, SyntaxConstruct::MatrixExpr)
+                && outputs
+                    .children()
+                    .all(|output| is(&output, SyntaxConstruct::VariableRef));
+        if !are_outputs_valid {
+            return false;
+        }
+        signature = rhs;
+    }
+
+    if is(&signature, SyntaxConstruct::CallExpr) {
+        let mut children = signature.children();
+        let name = children.next();
+        return name.is_some_and(|name| is_valid_function_name(&name))
+            && children.all(|param| is_valid_param(&param));
+    }
+    is_valid_function_name(&signature)
+}
+
+/// Whether it's a name, or `get.property` or `set.property`, which are used in classes.
+fn is_valid_function_name(name: &SyntaxNode) -> bool {
+    is(name, SyntaxConstruct::VariableRef)
+        || is(name, SyntaxConstruct::FieldExpr)
+            && name
+                .children()
+                .all(|base| is(&base, SyntaxConstruct::VariableRef))
+}
+
+/// Whether it's a name, which may have a default value, or a placeholder.
+fn is_valid_param(param: &SyntaxNode) -> bool {
+    is(param, SyntaxConstruct::VariableRef)
+        || is(param, SyntaxConstruct::Placeholder)
+        || is(param, SyntaxConstruct::Error)
+        || assignment_operator(param) == Some(TokenKind::Equals)
+            && param
+                .first_child()
+                .is_some_and(|name| is(&name, SyntaxConstruct::VariableRef))
+}
+
 /// Placeholders stand for the outputs of an assignment, or for parameters.
 fn is_placeholder_allowed(placeholder: &SyntaxNode) -> bool {
     let is_first_child = |node: &SyntaxNode| node.prev_sibling().is_none();
@@ -142,11 +214,11 @@ fn is_placeholder_allowed(placeholder: &SyntaxNode) -> bool {
         return false;
     };
 
-    if list.kind() == SyntaxConstruct::ParamList.into() {
+    if is(&list, SyntaxConstruct::ParamList) {
         true
-    } else if list.kind() == SyntaxConstruct::MatrixExpr.into() {
+    } else if is(&list, SyntaxConstruct::MatrixExpr) {
         assignment_operator(&parent).is_some() && is_first_child(&list)
-    } else if list.kind() == SyntaxConstruct::CallExpr.into() {
+    } else if is(&list, SyntaxConstruct::CallExpr) {
         // The header of a function: `f(~)`, or `y = f(~)`
         let header = if assignment_operator(&parent).is_some() {
             parent
@@ -156,7 +228,7 @@ fn is_placeholder_allowed(placeholder: &SyntaxNode) -> bool {
         is_first_child(&header)
             && header
                 .parent()
-                .is_some_and(|node| node.kind() == SyntaxConstruct::FnDef.into())
+                .is_some_and(|node| is(&node, SyntaxConstruct::FnDef))
     } else {
         false
     }
