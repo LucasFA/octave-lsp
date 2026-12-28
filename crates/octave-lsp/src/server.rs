@@ -9,11 +9,12 @@ use lsp_types::notification::{
     DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument, Notification as _,
     PublishDiagnostics,
 };
-use lsp_types::request::{DocumentSymbolRequest, GotoDefinition, Request as _};
+use lsp_types::request::{DocumentSymbolRequest, GotoDefinition, HoverRequest, Request as _};
 use lsp_types::{
     Diagnostic, DiagnosticSeverity, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
     DidOpenTextDocumentParams, DocumentSymbolParams, DocumentSymbolResponse, GotoDefinitionParams,
-    GotoDefinitionResponse, Location, OneOf, PublishDiagnosticsParams, ServerCapabilities,
+    GotoDefinitionResponse, Hover, HoverContents, HoverParams, HoverProviderCapability, Location,
+    MarkupContent, MarkupKind, OneOf, PublishDiagnosticsParams, ServerCapabilities,
     TextDocumentPositionParams, TextDocumentSyncCapability, TextDocumentSyncKind, Uri,
 };
 use serde::Serialize;
@@ -21,8 +22,9 @@ use serde::de::DeserializeOwned;
 use syntax::SyntaxNode;
 use text_size::TextRange;
 
-use crate::definition::{Definition, definition, main_name};
+use crate::definition::{Definition, definition, main_name, name_at};
 use crate::files;
+use crate::hover;
 use crate::position::{to_offset, to_range};
 use crate::symbols;
 
@@ -45,6 +47,7 @@ fn serve(connection: &Connection) -> Result<()> {
         text_document_sync: Some(TextDocumentSyncCapability::Kind(TextDocumentSyncKind::FULL)),
         document_symbol_provider: Some(OneOf::Left(true)),
         definition_provider: Some(OneOf::Left(true)),
+        hover_provider: Some(HoverProviderCapability::Simple(true)),
         ..ServerCapabilities::default()
     };
     connection.initialize(serde_json::to_value(capabilities)?)?;
@@ -74,6 +77,15 @@ fn serve(connection: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// The definition of a name.
+struct Target {
+    uri: Uri,
+    /// The text of the document with the definition.
+    text: String,
+    /// The range of the name in that text. Scripts don't have any.
+    name: Option<TextRange>,
+}
+
 struct Server<'a> {
     connection: &'a Connection,
     /// The text of the open documents, by URI.
@@ -89,6 +101,9 @@ impl Server<'_> {
             }
             GotoDefinition::METHOD => answer(params, |params: GotoDefinitionParams| {
                 self.definition(&params.text_document_position_params)
+            }),
+            HoverRequest::METHOD => answer(params, |params: HoverParams| {
+                self.hover(&params.text_document_position_params)
             }),
             method => {
                 let message = format!("unknown method: {method}");
@@ -111,19 +126,44 @@ impl Server<'_> {
     }
 
     fn definition(&self, params: &TextDocumentPositionParams) -> Option<GotoDefinitionResponse> {
+        let target = self.target(params)?;
+        let range = target.name.unwrap_or_default();
+        Some(Location::new(target.uri, to_range(&target.text, range)).into())
+    }
+
+    fn hover(&self, params: &TextDocumentPositionParams) -> Option<Hover> {
+        let target = self.target(params)?;
+        let root = parser::parse(&target.text).syntax();
+        let description = hover::describe(&root, target.name?)?;
+
+        let uri = &params.text_document.uri;
+        let text = self.documents.get(uri.as_str())?;
+        let name = name_at(&self.syntax(uri)?, to_offset(text, params.position))?;
+        Some(Hover {
+            contents: HoverContents::Markup(MarkupContent {
+                kind: MarkupKind::Markdown,
+                value: description,
+            }),
+            range: Some(to_range(text, name.text_range())),
+        })
+    }
+
+    /// Finds what the name at a position of a document refers to.
+    fn target(&self, params: &TextDocumentPositionParams) -> Option<Target> {
         let uri = &params.text_document.uri;
         let text = self.documents.get(uri.as_str())?;
         let root = self.syntax(uri)?;
         match definition(&root, to_offset(text, params.position))? {
-            Definition::Local(range) => {
-                Some(Location::new(uri.clone(), to_range(text, range)).into())
-            }
+            Definition::Local(name) => Some(Target {
+                uri: uri.clone(),
+                text: text.clone(),
+                name: Some(name),
+            }),
             Definition::External(name) => {
                 let path = files::find_function(&files::to_path(uri)?, &name)?;
                 let (uri, text) = self.read(&path)?;
-                let root = parser::parse(&text).syntax();
-                let range = main_name(&root).unwrap_or_default();
-                Some(Location::new(uri, to_range(&text, range)).into())
+                let name = main_name(&parser::parse(&text).syntax());
+                Some(Target { uri, text, name })
             }
         }
     }

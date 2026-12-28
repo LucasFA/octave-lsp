@@ -205,8 +205,8 @@ impl Expr {
                 SyntaxConstruct::MagicEnd => Self::MagicEnd(MagicEnd(node)),
                 SyntaxConstruct::Placeholder => Self::Placeholder(Placeholder(node)),
                 SyntaxConstruct::SuperclassRef => Self::SuperclassRef(SuperclassRef(node)),
-                SyntaxConstruct::Root => unreachable!(),
-                SyntaxConstruct::Error
+                SyntaxConstruct::Root
+                | SyntaxConstruct::Error
                 | SyntaxConstruct::Block
                 | SyntaxConstruct::FnDef
                 | SyntaxConstruct::IfStmt

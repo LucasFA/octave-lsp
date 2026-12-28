@@ -198,3 +198,23 @@ fn go_to_definition_in_another_file() {
     assert_eq!(script["range"]["start"], json!({"line": 0, "character": 0}));
     client.stop();
 }
+
+#[test]
+fn hover() {
+    let mut client = Client::start();
+    client.open("function f (x)\n % Help\nend\nf (1);");
+    let mut hover = |line, character| {
+        let params = json!({
+            "textDocument": {"uri": URI}, "position": {"line": line, "character": character}
+        });
+        client.request("textDocument/hover", params).result.unwrap()
+    };
+    let help = hover(3, 0);
+    assert_eq!(
+        help["contents"]["value"],
+        "```octave\nfunction f (x)\n```\n```text\nHelp\n```"
+    );
+    assert_eq!(help["range"]["end"], json!({"line": 3, "character": 1}));
+    assert_eq!(hover(3, 3), Value::Null);
+    client.stop();
+}

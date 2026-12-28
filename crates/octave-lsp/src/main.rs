@@ -8,6 +8,7 @@
 
 mod definition;
 mod files;
+mod hover;
 mod position;
 mod repl;
 mod server;
