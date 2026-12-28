@@ -13,9 +13,11 @@ It is intended to be used as an extension to your editor of choice in order to p
 - [x] Document symbols
 - [x] Go to definition: in the document, and functions in the same directory or its `private` directory
 - [x] Hover: headers and help of functions, and definitions of variables
+- [x] Signature help
 - [x] Completion
-- [ ] Signature help
 - [ ] Rename
+
+Hover and signature help for the functions of Octave use the documentation of the version you have installed. If `octave-cli` isn't in your `PATH`, set `octave-lsp.octave.path` in VS Code, or `octavePath` in the initialization options for other editors.
 
 ## Installation
 
@@ -33,7 +35,7 @@ The server is `target/release/octave-lsp`. It communicates through stdin and std
 
 To try the VS Code extension:
 
-1. Install Node.js
+1. Install Node.js 22
 2. Run `npm install` in the `editors/code` directory
 3. Open the `editors/code` directory in VS Code and press F5
 4. In the new window, set `octave-lsp.server.path` to the path of the server

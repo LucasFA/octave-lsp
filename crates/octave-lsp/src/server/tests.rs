@@ -1,5 +1,7 @@
 use super::serve;
 use crate::files::{tests::TemporaryDirectory, to_uri};
+#[cfg(unix)]
+use crate::manual::tests::cache;
 use lsp_server::{Connection, Message, Notification, Request, Response};
 use serde_json::{Value, json};
 use std::thread::JoinHandle;
@@ -16,13 +18,22 @@ struct Client {
 
 impl Client {
     fn start() -> Self {
+        // Don't use the installed Octave, if there is one
+        Self::start_with_octave("/missing/octave")
+    }
+
+    fn start_with_octave(path: &str) -> Self {
         let (server, client) = Connection::memory();
         let mut client = Self {
             connection: client,
             server: std::thread::spawn(move || serve(&server).unwrap()),
             next_id: 0,
         };
-        client.request("initialize", json!({"capabilities": {}}));
+        let params = json!({
+            "capabilities": {},
+            "initializationOptions": {"octavePath": path},
+        });
+        client.request("initialize", params);
         client.notify("initialized", json!({}));
         client
     }
@@ -271,4 +282,66 @@ fn incomplete_code_does_not_panic() {
             }
         }
     }
+}
+
+#[test]
+fn signature_help() {
+    let mut client = Client::start();
+    client.open("function r = f (a, b)\nend\nf (1, \nx = 1;\nx (");
+    let mut signature_help = |line: u32, character: u32| {
+        let position = json!({"line": line, "character": character});
+        let params = json!({"textDocument": {"uri": URI}, "position": position});
+        let response = client.request("textDocument/signatureHelp", params);
+        response.result.unwrap_or_default()
+    };
+    let help = signature_help(2, 6);
+    assert_eq!(help["signatures"][0]["label"], "r = f (a, b)");
+    assert_eq!(help["activeParameter"], 1);
+    // It's a variable
+    assert_eq!(signature_help(4, 3), Value::Null);
+    client.stop();
+}
+
+/// Uses a script instead of Octave, which prints where the documentation is.
+#[test]
+#[cfg(unix)]
+fn documentation_of_octave() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let help = " -- : Y = mix (X)\n -- : Y = mix (X, N)\n     Mix things.\n";
+    let directory = TemporaryDirectory::new(
+        "documentation",
+        &[
+            ("cache", &cache(&[("mix", help)])),
+            ("octave", "#!/bin/sh\nprintf %s \"${0%/*}/cache\"\n"),
+        ],
+    );
+    let octave = directory.0.join("octave");
+    std::fs::set_permissions(&octave, PermissionsExt::from_mode(0o755)).unwrap();
+
+    let mut client = Client::start_with_octave(octave.to_str().unwrap());
+    client.open("mix (1, 2)");
+    let mut request = |method: &str, character: u32| {
+        let position = json!({"line": 0, "character": character});
+        let params = json!({"textDocument": {"uri": URI}, "position": position});
+        client.request(method, params).result.unwrap_or_default()
+    };
+    // It's read in the background
+    let mut hover = Value::Null;
+    for _ in 0..100 {
+        hover = request("textDocument/hover", 1);
+        if !hover.is_null() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(
+        hover["contents"]["value"],
+        "```octave\nY = mix (X)\nY = mix (X, N)\n```\n```text\nMix things.\n```"
+    );
+    let signatures = request("textDocument/signatureHelp", 8);
+    assert_eq!(signatures["signatures"][1]["label"], "Y = mix (X, N)");
+    assert_eq!(signatures["activeSignature"], 1);
+    assert_eq!(signatures["activeParameter"], 1);
+    client.stop();
 }

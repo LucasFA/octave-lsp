@@ -42,6 +42,7 @@ export default class Ctx implements vscode.Disposable {
 
         const clientOptions: lang_client.LanguageClientOptions = {
             documentSelector: [{ scheme: "file", language: "octave" }],
+            initializationOptions: { octavePath: config.get("octave.path") ?? null },
             outputChannelName: "Octave Language Server",
             outputChannel: vscode.window.createOutputChannel("Octave Language Server"),
             revealOutputChannelOn: lang_client.RevealOutputChannelOn.Error,

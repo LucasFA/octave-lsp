@@ -33,13 +33,28 @@ pub fn describe(root: &SyntaxNode, name: TextRange) -> Option<String> {
     Some(markdown(&definition_text(&token)?, None))
 }
 
-fn markdown(code: &str, help: Option<&str>) -> String {
-    let mut markdown = format!("```octave\n{code}\n```");
+/// Shows code, which may be empty, and its help.
+pub fn markdown(code: &str, help: Option<&str>) -> String {
+    let mut blocks = Vec::new();
+    if !code.is_empty() {
+        blocks.push(format!("```octave\n{code}\n```"));
+    }
     if let Some(help) = help {
         // The help is usually aligned with spaces
-        markdown.extend(["\n```text\n", help, "\n```"]);
+        blocks.push(format!("```text\n{help}\n```"));
     }
-    markdown
+    blocks.join("\n")
+}
+
+/// Returns the header of the function whose name is in a range of a document.
+pub fn function_header(root: &SyntaxNode, name: TextRange) -> Option<String> {
+    let token = root.token_at_offset(name.start()).right_biased()?;
+    let function = token.parent_ancestors().find_map(FnDef::cast)?;
+    if trimmed_range(&function.name()?) != name {
+        return None;
+    }
+    let header = text_between(function.syntax(), &function.header()?);
+    Some(header.strip_prefix("function")?.trim_start().to_string())
 }
 
 /// Returns the code that defines a variable or property, given its name there.

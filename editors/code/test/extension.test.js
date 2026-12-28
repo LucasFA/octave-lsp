@@ -41,6 +41,14 @@ exports.run = async () => {
             "vscode.executeHoverProvider", document.uri, new vscode.Position(0, 9)
         );
         assert.match(hover.contents[0].value, /Does something\./);
+
+        const edit = new vscode.WorkspaceEdit();
+        edit.insert(document.uri, new vscode.Position(4, 0), "f (");
+        await vscode.workspace.applyEdit(edit);
+        const help = await vscode.commands.executeCommand(
+            "vscode.executeSignatureHelpProvider", document.uri, new vscode.Position(4, 3), "("
+        );
+        assert.equal(help.signatures[0].label, "f (x)");
     } finally {
         fs.rmSync(directory, { recursive: true, force: true });
     }

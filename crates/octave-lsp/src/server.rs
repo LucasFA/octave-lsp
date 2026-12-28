@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::{Arc, OnceLock};
 
 use anyhow::Result;
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
@@ -11,25 +12,29 @@ use lsp_types::notification::{
 };
 use lsp_types::request::{
     Completion, DocumentSymbolRequest, GotoDefinition, HoverRequest, Request as _,
+    SignatureHelpRequest,
 };
 use lsp_types::{
     CompletionOptions, CompletionParams, CompletionResponse, Diagnostic, DiagnosticSeverity,
     DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
     DocumentSymbolParams, DocumentSymbolResponse, GotoDefinitionParams, GotoDefinitionResponse,
     Hover, HoverContents, HoverParams, HoverProviderCapability, Location, MarkupContent,
-    MarkupKind, OneOf, PublishDiagnosticsParams, ServerCapabilities, TextDocumentPositionParams,
+    MarkupKind, OneOf, PublishDiagnosticsParams, ServerCapabilities, SignatureHelp,
+    SignatureHelpOptions, SignatureHelpParams, TextDocumentIdentifier, TextDocumentPositionParams,
     TextDocumentSyncCapability, TextDocumentSyncKind, Uri,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use syntax::SyntaxNode;
-use text_size::TextRange;
+use text_size::{TextRange, TextSize};
 
 use crate::completion::completions;
 use crate::definition::{Definition, definition, main_name, name_at};
 use crate::files;
 use crate::hover;
+use crate::manual::Manual;
 use crate::position::{to_offset, to_range};
+use crate::signature::{Call, calls_at, signature_help};
 use crate::symbols;
 
 #[cfg(test)]
@@ -56,13 +61,19 @@ fn serve(connection: &Connection) -> Result<()> {
             ..CompletionOptions::default()
         }),
         hover_provider: Some(HoverProviderCapability::Simple(true)),
+        signature_help_provider: Some(SignatureHelpOptions {
+            trigger_characters: Some(vec!["(".to_string(), ",".to_string()]),
+            ..SignatureHelpOptions::default()
+        }),
         ..ServerCapabilities::default()
     };
-    connection.initialize(serde_json::to_value(capabilities)?)?;
+    let params = connection.initialize(serde_json::to_value(capabilities)?)?;
+    let octave = params["initializationOptions"]["octavePath"].as_str();
 
     let mut server = Server {
         connection,
         documents: HashMap::new(),
+        manual: load_manual(octave.filter(|path| !path.is_empty())),
     };
     for message in &connection.receiver {
         match message {
@@ -98,6 +109,22 @@ struct Server<'a> {
     connection: &'a Connection,
     /// The text of the open documents, by URI.
     documents: HashMap<String, String>,
+    /// The documentation of Octave, once it has been read.
+    manual: Arc<OnceLock<Manual>>,
+}
+
+/// Reads the documentation of Octave in the background, since it can take seconds to start.
+fn load_manual(octave: Option<&str>) -> Arc<OnceLock<Manual>> {
+    let manual = Arc::new(OnceLock::new());
+    let octave = octave.map(str::to_string);
+    let loaded = Arc::clone(&manual);
+    std::thread::spawn(move || match Manual::load(octave.as_deref()) {
+        Ok(manual) => {
+            let _ = loaded.set(manual);
+        }
+        Err(error) => eprintln!("octave-lsp: no documentation of Octave: {error:#}"),
+    });
+    manual
 }
 
 impl Server<'_> {
@@ -115,6 +142,9 @@ impl Server<'_> {
             }),
             Completion::METHOD => answer(params, |params: CompletionParams| {
                 self.completions(&params.text_document_position)
+            }),
+            SignatureHelpRequest::METHOD => answer(params, |params: SignatureHelpParams| {
+                self.signature_help(&params.text_document_position_params)
             }),
             method => {
                 let message = format!("unknown method: {method}");
@@ -143,13 +173,18 @@ impl Server<'_> {
     }
 
     fn hover(&self, params: &TextDocumentPositionParams) -> Option<Hover> {
-        let target = self.target(params)?;
-        let root = parser::parse(&target.text).syntax();
-        let description = hover::describe(&root, target.name?)?;
-
         let uri = &params.text_document.uri;
         let text = self.documents.get(uri.as_str())?;
         let name = name_at(&self.syntax(uri)?, to_offset(text, params.position))?;
+
+        let description = if let Some(target) = self.target(params) {
+            hover::describe(&parser::parse(&target.text).syntax(), target.name?)?
+        } else {
+            let offset = name.text_range().start();
+            self.manual
+                .get()?
+                .describe(&external_function(&self.syntax(uri)?, offset)?)?
+        };
         Some(Hover {
             contents: HoverContents::Markup(MarkupContent {
                 kind: MarkupKind::Markdown,
@@ -166,6 +201,37 @@ impl Server<'_> {
         let external = files::to_path(uri).map(|path| files::visible_functions(&path));
         let external = external.unwrap_or_default();
         Some(completions(&self.syntax(uri)?, offset, &external).into())
+    }
+
+    fn signature_help(&self, params: &TextDocumentPositionParams) -> Option<SignatureHelp> {
+        let uri = &params.text_document.uri;
+        let text = self.documents.get(uri.as_str())?;
+        let root = self.syntax(uri)?;
+        // Indexing a variable looks like a call, and may be an argument of one
+        calls_at(&root, to_offset(text, params.position))
+            .iter()
+            .find_map(|call| self.call_signatures(uri, text, &root, call))
+    }
+
+    fn call_signatures(
+        &self,
+        uri: &Uri,
+        text: &str,
+        root: &SyntaxNode,
+        call: &Call,
+    ) -> Option<SignatureHelp> {
+        let offset = call.name.text_range().start();
+        let position = to_range(text, call.name.text_range()).start;
+        let document = TextDocumentIdentifier::new(uri.clone());
+        let params = TextDocumentPositionParams::new(document, position);
+        if let Some(target) = self.target(&params) {
+            let root = parser::parse(&target.text).syntax();
+            let header = hover::function_header(&root, target.name?)?;
+            signature_help(&[&header], call.argument)
+        } else {
+            let function = external_function(root, offset)?;
+            signature_help(&self.manual.get()?.signatures(&function), call.argument)
+        }
     }
 
     /// Finds what the name at a position of a document refers to.
@@ -248,6 +314,14 @@ impl Server<'_> {
         let notification = Notification::new(PublishDiagnostics::METHOD.to_string(), params);
         self.connection.sender.send(notification.into())?;
         Ok(())
+    }
+}
+
+/// Returns the name of the function that is used at an offset, if the document doesn't define it.
+fn external_function(root: &SyntaxNode, offset: TextSize) -> Option<String> {
+    match definition(root, offset)? {
+        Definition::External(name) => Some(name),
+        Definition::Local(_) => None,
     }
 }
 

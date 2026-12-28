@@ -15,7 +15,7 @@ lexer → syntax → parser → ast → hir → octave-lsp (binary)
 - **parser** — Pratt parser with event/sink architecture (see: Rust Analyzer style). `parser::parse(&str) -> Parse`. Trivia reattached by `Sink`. `drop_bomb` ensures markers complete. `Context` decides whether newlines and whitespace are significant.
 - **ast** — typed AST wrappers (`TypedSyntaxNode` trait) + `validation` module, for errors that don't depend on the grammar alone (assignment targets, function headers...).
 - **hir** — arena-based lowering (`la_arena`, `smol_str`), `Database` for expression nodes. It has no positions, so the server doesn't use it.
-- **octave-lsp** — the language server. `server.rs` handles the protocol; `symbols.rs`, `definition.rs`, `hover.rs` and `completion.rs` work on syntax trees. `--repl` starts a REPL that shows the syntax tree instead.
+- **octave-lsp** — the language server. `server.rs` handles the protocol; `symbols.rs`, `definition.rs`, `hover.rs`, `signature.rs` and `completion.rs` work on syntax trees. `manual.rs` reads the documentation of the installed Octave, which isn't copied here because of its license. `--repl` starts a REPL that shows the syntax tree instead.
 
 ## Key commands
 
@@ -74,7 +74,35 @@ cargo fuzz run main -- -max_len=64
 
 ### Current state
 
-- **LSP server**: full text sync, diagnostics, document symbols, go to definition, hover, completion.
+It can be started with F5 from `editors/code`. It needs `octave-lsp.server.path` to be set, because
+the server is only bundled in packages.
+
+`.github/workflows/vscode.yml` builds a package for each platform, with the server inside
+`server/<rust target>/`, and tests them in VS Code. To do it locally, after copying the server there:
+
+```sh
+npm run package -- --target linux-x64 --out octave-lsp.vsix
+npm test -- octave-lsp.vsix  # in a headless machine, with xvfb-run
+```
+
+### Work plan
+
+- Add a license: the repository doesn't have one.
+- `vsce publish` (or web upload) ships the packages to the marketplace.
+
+### Distribution model
+
+Mirrors rust-analyzer: ship a prebuilt server binary per platform inside the `.vsix` under `editors/code/server/`. No download-on-activation, no user-side `cargo install`. Users get a single-install experience from the marketplace.
+
+## Lint attributes
+
+All crates use `#![warn(clippy::pedantic)]`.  
+`octave-lsp` also uses `#![warn(missing_docs)]`.
+
+## Current state
+
+- **LSP server**: full text sync, diagnostics, document symbols, go to definition, hover, signature
+  help, completion.
   Other files are only searched in the directory of the document and its `private` directory, not in
   the load path of Octave.
 - **Parser** covers the syntax of Octave 8.4, including `classdef`.

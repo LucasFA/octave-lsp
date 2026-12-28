@@ -10,9 +10,11 @@ mod completion;
 mod definition;
 mod files;
 mod hover;
+mod manual;
 mod position;
 mod repl;
 mod server;
+mod signature;
 mod symbols;
 
 fn main() -> anyhow::Result<()> {

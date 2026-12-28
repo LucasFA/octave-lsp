@@ -81,6 +81,15 @@
                     "scope": "machine-overridable",
                     "markdownDescription": "Path to the octave-lsp server binary. If not set, the bundled binary will be used."
                 },
+                "octave-lsp.octave.path": {
+                    "type": [
+                        "string",
+                        "null"
+                    ],
+                    "default": null,
+                    "scope": "machine-overridable",
+                    "markdownDescription": "Path to `octave-cli`, which is used to find the documentation of the functions of Octave. If not set, it is searched for in `PATH`. Reload the window after changing it."
+                },
                 "octave-lsp.trace.server": {
                     "type": "string",
                     "scope": "window",
